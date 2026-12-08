@@ -1,6 +1,7 @@
 import type { Emit } from "./face-monitor";
 import { dockedDevtoolsSuspected } from "./heuristics";
 import { hasMultipleDisplays } from "./media";
+import { insideSeb } from "./seb";
 import { Sustained } from "./sustained";
 
 type Detail = Record<string, unknown>;
@@ -33,6 +34,11 @@ function keyboardApi(): KeyboardLock | undefined {
  */
 export async function requestFullscreen(): Promise<void> {
   const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+  // Safe Exam Browser is already a locked full-screen window; its web view may not offer the Fullscreen API.
+  if (insideSeb()) {
+    if (!fullscreenElement() && el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" }).catch(() => undefined);
+    return;
+  }
   if (!fullscreenElement()) {
     if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
     else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
@@ -50,7 +56,8 @@ export function releaseKeyboardLock(): void {
 }
 
 export function isFullscreen(): boolean {
-  return fullscreenElement() !== null;
+  // In Safe Exam Browser the exam window is locked full screen by SEB itself.
+  return fullscreenElement() !== null || insideSeb();
 }
 
 function isEditable(target: EventTarget | null): boolean {

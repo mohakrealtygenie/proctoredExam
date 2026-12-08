@@ -25,6 +25,7 @@ import {
   requireInt,
   requireString,
 } from "./http";
+import { sebRequired } from "./seb";
 
 export const EXAM_CODE_RE = /^[A-Z0-9][A-Z0-9-]{2,39}$/;
 const STATUSES: ExamStatus[] = ["draft", "published", "closed", "archived"];
@@ -467,6 +468,7 @@ function studentExamFrom(row: StudentRow, now: number): StudentExam {
     opensAt: ms(row.opens_at),
     closesAt: ms(row.closes_at),
     strictFocus: row.strict_focus,
+    requireSeb: sebRequired(),
     attemptsUsed: row.used,
     attemptsAllowed: row.allowed,
     availability: availability(row, now),

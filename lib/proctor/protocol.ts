@@ -112,10 +112,22 @@ export interface ClientInfo {
   hardwareConcurrency: number | null;
 }
 
+/** What the exam page read from the Safe Exam Browser JavaScript API (SafeExamBrowser.security). */
+export interface SebProof {
+  /** Page URL the hashes were computed over (no fragment). */
+  url: string;
+  /** SHA-256(url + Config Key), hex. */
+  configKeyHash: string | null;
+  /** SHA-256(url + Browser Exam Key), hex. */
+  browserExamKeyHash: string | null;
+  version: string | null;
+}
+
 export interface StartSessionRequest {
   action: "start";
   examCode: string;
   client: ClientInfo;
+  seb: SebProof | null;
 }
 
 export interface ExamOptionPublic {

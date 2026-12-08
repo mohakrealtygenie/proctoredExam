@@ -1,6 +1,6 @@
 "use client";
 
-import type { FaceLandmarker } from "@mediapipe/tasks-vision";
+import type { FaceLandmarker, ObjectDetector } from "@mediapipe/tasks-vision";
 import { useEffect, useRef, useState } from "react";
 
 import { AudioMonitor } from "@/lib/proctor/client/audio-monitor";
@@ -17,11 +17,15 @@ import {
   type AcquiredMedia,
   type DeviceLists,
 } from "@/lib/proctor/client/media";
+import { detectObjects, headsetDevices, loadObjectDetector } from "@/lib/proctor/client/gadget-monitor";
+import { insideSeb, sebProof } from "@/lib/proctor/client/seb";
 import { calibrate, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
 
 import { CameraIcon, CheckIcon, ChevronLeft, ExpandIcon, MicIcon } from "../icons";
+import { api, errorMessage } from "../api";
 import { Button, Notice, Select, Spinner, cx, type Tone } from "../ui";
 import { CameraPreview } from "./camera-preview";
+import { SebSteps } from "./seb-steps";
 import { ExamSteps } from "./steps";
 import type { ReadyMedia } from "./exam-app";
 
@@ -52,13 +56,16 @@ function environmentChecks(): Check[] {
     !!navigator.mediaDevices?.getUserMedia &&
     typeof WebAssembly === "object" &&
     !!crypto?.subtle &&
-    (document.fullscreenEnabled || "webkitFullscreenEnabled" in document);
+    (document.fullscreenEnabled || "webkitFullscreenEnabled" in document || insideSeb());
   const displays = hasMultipleDisplays();
+  // Safe Exam Browser's page can't list displays, but SEB itself refuses to run with more than
+  // one display or with mirroring (allowedDisplaysMaxNumber 1), so a single display is guaranteed.
+  const sebEnforcesDisplays = displays === null && insideSeb();
   return [
     {
       label: "Browser",
       state: browserOk ? "pass" : "fail",
-      detail: browserOk ? "Secure connection, camera, fullscreen and WebAssembly available." : "Use a current desktop Chrome, Edge, Firefox or Safari over HTTPS.",
+      detail: browserOk ? "Secure connection, camera and WebAssembly available." : "This browser can't run the exam. Use the latest Safe Exam Browser.",
     },
     {
       label: "Automation",
@@ -67,15 +74,29 @@ function environmentChecks(): Check[] {
     },
     {
       label: "Displays",
-      state: displays === true ? "fail" : displays === null ? "warn" : "pass",
+      state: displays === true ? "fail" : displays === null && !sebEnforcesDisplays ? "warn" : "pass",
       detail:
         displays === true
           ? "More than one display is connected. Disconnect extra monitors, then re-check."
-          : displays === null
+          : sebEnforcesDisplays
+            ? "Single display. Safe Exam Browser blocks extra monitors and mirroring."
+            : displays === null
             ? "This browser does not report connected displays; extra monitors will still be flagged if detected."
             : "Single display.",
     },
   ];
+}
+
+async function verifySeb(): Promise<{ state: CheckState; detail: string }> {
+  try {
+    const proof = await sebProof();
+    const r = await api<{ required: boolean; ok: boolean; message: string | null }>("/api/proctor/seb", { method: "POST", json: { seb: proof } });
+    if (r.ok) return { state: "pass", detail: "Running in Safe Exam Browser with the exam settings." };
+    if (!r.required) return { state: "warn", detail: "Not required on this server (development mode)." };
+    return { state: "fail", detail: r.message ?? "Open this exam in Safe Exam Browser." };
+  } catch (e) {
+    return { state: "fail", detail: errorMessage(e) };
+  }
 }
 
 const STATE_TONE: Record<CheckState, Tone> = { pending: "neutral", running: "accent", pass: "ok", warn: "warn", fail: "danger" };
@@ -111,6 +132,12 @@ export function SystemCheck({
   const [env, setEnv] = useState<Check[]>(environmentChecks);
   const [landmarker, setLandmarker] = useState<FaceLandmarker | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [objectDetector, setObjectDetector] = useState<ObjectDetector | null>(null);
+  const [objectError, setObjectError] = useState<string | null>(null);
+  const [seb, setSeb] = useState<{ state: CheckState; detail: string }>({ state: "running", detail: "Checking for Safe Exam Browser…" });
+  const [headsets, setHeadsets] = useState<string[] | null>(null);
+  const [desk, setDesk] = useState<{ clearSince: number | null; seen: string[] }>({ clearSince: null, seen: [] });
+  const [now, setNow] = useState(() => Date.now());
   const [acquired, setAcquired] = useState<Acquired | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -134,6 +161,11 @@ export function SystemCheck({
       (l) => !cancelled && setLandmarker(l),
       (e: unknown) => !cancelled && setModelError(e instanceof Error ? e.message : String(e)),
     );
+    loadObjectDetector().then(
+      (d) => !cancelled && setObjectDetector(d),
+      (e: unknown) => !cancelled && setObjectError(e instanceof Error ? e.message : String(e)),
+    );
+    void verifySeb().then((result) => !cancelled && setSeb(result));
     return () => {
       cancelled = true;
     };
@@ -152,6 +184,38 @@ export function SystemCheck({
     const id = window.setInterval(() => setLevel(acquired.audio.level), 100);
     return () => window.clearInterval(id);
   }, [acquired]);
+
+  // Headphones and earbuds: re-checked whenever devices change.
+  useEffect(() => {
+    if (!acquired) return;
+    let cancelled = false;
+    const check = () => void headsetDevices().then((names) => !cancelled && setHeadsets(names));
+    check();
+    navigator.mediaDevices.addEventListener("devicechange", check);
+    const id = window.setInterval(check, 3_000);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices.removeEventListener("devicechange", check);
+      window.clearInterval(id);
+    };
+  }, [acquired]);
+
+  // Desk scan: no phone, second screen or notes in view.
+  useEffect(() => {
+    if (!acquired || !objectDetector) return;
+    const id = window.setInterval(() => {
+      let seen: string[] = [];
+      try {
+        seen = [...new Set(detectObjects(objectDetector, acquired.video).map((o) => o.label))];
+      } catch {
+        seen = [];
+      }
+      const at = Date.now();
+      setNow(at);
+      setDesk((d) => (seen.length > 0 ? { clearSince: null, seen } : { clearSince: d.clearSince ?? at, seen: [] }));
+    }, 800);
+    return () => window.clearInterval(id);
+  }, [acquired, objectDetector]);
 
   async function enableMedia(cameraId?: string, microphoneId?: string) {
     setMediaBusy(true);
@@ -197,7 +261,7 @@ export function SystemCheck({
 
   async function start() {
     const a = acquiredRef.current;
-    if (!a || !landmarker || !calibration.baseline) return;
+    if (!a || !landmarker || !objectDetector || !calibration.baseline) return;
     // Must be requested synchronously inside the click.
     const fullscreen = requestFullscreen();
     setStarting(true);
@@ -210,7 +274,7 @@ export function SystemCheck({
       // The exam must never start outside full screen: leaving it ends the attempt.
       await new Promise((r) => setTimeout(r, 150));
       if (!isFullscreen()) throw new Error("The exam needs full screen. Allow full screen for this site, then try again.");
-      await onStart({ media: a.media, video: a.video, landmarker, baseline: calibration.baseline });
+      await onStart({ media: a.media, video: a.video, landmarker, objectDetector, baseline: calibration.baseline });
       a.audio.stop();
     } catch (e) {
       handedOff.current = false;
@@ -234,19 +298,39 @@ export function SystemCheck({
       ? { label: "Microphone", state: "pass", detail: acquired.media.microphone.label || "Microphone connected." }
       : { label: "Microphone", state: "fail", detail: "No microphone track. Connect a microphone." }
     : { label: "Microphone", state: mediaBusy ? "running" : "pending", detail: "Microphone access is required." };
-  const modelCheck: Check = landmarker
-    ? { label: "Proctoring model", state: "pass", detail: "Face analysis model loaded on this device." }
-    : modelError
-      ? { label: "Proctoring model", state: "fail", detail: modelError }
-      : { label: "Proctoring model", state: "running", detail: "Loading face analysis model…" };
+  const modelError2 = modelError ?? objectError;
+  const modelCheck: Check =
+    landmarker && objectDetector
+      ? { label: "Proctoring models", state: "pass", detail: "Face and device detection loaded on this device." }
+      : modelError2
+        ? { label: "Proctoring models", state: "fail", detail: modelError2 }
+        : { label: "Proctoring models", state: "running", detail: "Loading face and device detection…" };
+  const sebCheck: Check = { label: "Safe Exam Browser", state: seb.state, detail: seb.detail };
+  const headsetCheck: Check = !acquired
+    ? { label: "Headphones and earbuds", state: "pending", detail: "Checked once your camera and microphone are on." }
+    : headsets === null
+      ? { label: "Headphones and earbuds", state: "running", detail: "Checking connected audio devices…" }
+      : headsets.length > 0
+        ? { label: "Headphones and earbuds", state: "fail", detail: `Disconnect ${headsets.join(", ")}. Use your computer's built-in microphone and speakers.` }
+        : { label: "Headphones and earbuds", state: "pass", detail: "None connected." };
+  const deskClear = desk.clearSince !== null && now - desk.clearSince >= 2_000;
+  const deskLabel: Record<string, string> = { "cell phone": "a phone", laptop: "another screen", tv: "another screen", book: "a book or notes" };
+  const deskCheck: Check = !acquired || !objectDetector
+    ? { label: "Desk check", state: "pending", detail: "Checked once your camera is on." }
+    : desk.seen.length > 0
+      ? { label: "Desk check", state: "fail", detail: `The camera can see ${[...new Set(desk.seen.map((l) => deskLabel[l] ?? l))].join(" and ")}. Put it away, out of reach.` }
+      : deskClear
+        ? { label: "Desk check", state: "pass", detail: "No phone, other screen or notes in view." }
+        : { label: "Desk check", state: "running", detail: "Looking for phones, other screens and notes…" };
   const calibrationCheck: Check = { label: "Calibration", state: calibration.state, detail: calibration.message };
 
-  const checks = [...env, cameraCheck, micCheck, modelCheck, calibrationCheck];
+  const checks = [sebCheck, ...env, cameraCheck, micCheck, headsetCheck, modelCheck, deskCheck, calibrationCheck];
   const ready = checks.every((c) => c.state === "pass" || c.state === "warn");
 
   const passed = checks.filter((c) => c.state === "pass" || c.state === "warn").length;
   const failed = checks.some((c) => c.state === "fail");
   const canCalibrate = !!acquired && !!landmarker && !virtual && calibration.state !== "running";
+  const showSebHelp = seb.state === "fail" && !insideSeb();
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
@@ -269,6 +353,9 @@ export function SystemCheck({
         </p>
       </div>
 
+      {showSebHelp ? (
+        <SebSteps className="animate-enter mt-7 max-w-2xl" />
+      ) : (
       <div className="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
         <section className="animate-enter space-y-3">
           {acquired ? (
@@ -361,7 +448,10 @@ export function SystemCheck({
                 <h2 className="text-[15px] font-semibold">
                   {passed} of {checks.length} ready
                 </h2>
-                <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => setEnv(environmentChecks())}>
+                <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => {
+                    setEnv(environmentChecks());
+                    void verifySeb().then(setSeb);
+                  }}>
                   Check again
                 </button>
               </div>
@@ -421,6 +511,7 @@ export function SystemCheck({
           </div>
         </section>
       </div>
+      )}
     </main>
   );
 }

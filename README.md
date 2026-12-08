@@ -76,6 +76,38 @@ The proctoring engine (`lib/proctor/client/*`) runs face, gaze, voice, camera, b
 
 Limits: a modified browser, a hardware capture device or a second device out of camera view can still defeat any browser-only proctor. Flagged attempts deserve human review, and high-stakes exams should use a locked-down browser.
 
+## Safe Exam Browser (SEB)
+
+Exams only start inside [Safe Exam Browser](https://safeexambrowser.org), which a web page cannot replace: SEB
+runs the exam as a locked full-screen window and blocks other apps, tabs, screenshots, screen sharing and
+recording, extra displays and virtual machines, and asks the student to quit messaging, music, remote-control,
+screen-capture and AI apps and other browsers before it starts (list in `lib/server/seb.ts`).
+
+- **Settings file**: `GET /exam.seb` serves the SEB settings (start page = this portal, quit link =
+  `/seb/quit`). Students open it with `sebs://<host>/exam.seb` (`seb://` over http): the "Open in Safe Exam
+  Browser" button on the exam page does this. Emails link to the normal exam page, because mail apps strip
+  `sebs://` links.
+- **Verification**: before an attempt starts, the page sends SEB's `SafeExamBrowser.security.configKey`
+  (SHA-256 of page URL + Config Key). The server accepts the Config Key it computes for `/exam.seb` and any key in
+  `SEB_CONFIG_KEYS`. Edited settings give a different key and are refused. Set `SEB_BROWSER_EXAM_KEYS` to also
+  pin the SEB program version.
+- **First-time setup / if students see "running with different settings"**: open `/exam.seb` in SEB's
+  settings editor (Windows: SEB Config Tool; macOS: SEB > Settings), read the **Config Key** on the Exam tab, and
+  put it in `SEB_CONFIG_KEYS`. Test once on Windows and once on macOS before a real exam.
+- **Local development**: `PROCTOR_REQUIRE_SEB=0` lets the exam run in a normal browser.
+- **macOS Assessment Mode**: deployed exams turn it on (`lockdownModePolicy` 2, SEB 3.7+), so macOS itself blocks other apps, screenshots and screen sharing, and cuts every other app off the network. When the exam is served from `localhost` or a private network address SEB uses its classic kiosk mode instead (`lockdownModePolicy` 1), because it would also cut the local dev server off from the database (`ENOTFOUND` / `EHOSTUNREACH` as soon as SEB opens).
+
+### Device and gadget detection
+
+- Phones, other screens (laptop/tablet/monitor/TV) and books or notes are detected in the camera image by
+  MediaPipe's object detector, on the student's device, during the system check ("Desk check") and the whole exam.
+  The model is served from `public/models/object_detector.tflite` (EfficientDet-Lite, COCO classes); without it
+  the system check fails.
+- Headphones, earbuds and headsets are detected from connected audio device names (AirPods, "… Buds",
+  Bluetooth headsets, etc.). The system check refuses them; connecting one during the exam is flagged.
+- Small earbuds cannot be seen reliably on camera, and wired headphones without a microphone do not appear as
+  devices on macOS. Reviewers should still watch the face/voice flags.
+
 ## Scripts
 
 | Command | |

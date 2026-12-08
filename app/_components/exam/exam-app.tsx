@@ -1,12 +1,13 @@
 "use client";
 
-import type { FaceLandmarker } from "@mediapipe/tasks-vision";
+import type { FaceLandmarker, ObjectDetector } from "@mediapipe/tasks-vision";
 import { useEffect, useState } from "react";
 
 import type { SessionUser, StudentExam } from "@/lib/exam-types";
 import { ProctorEngine, type EngineStatus } from "@/lib/proctor/client/engine";
 import { releaseKeyboardLock } from "@/lib/proctor/client/environment-monitor";
 import { collectClientInfo, stopMedia, type AcquiredMedia } from "@/lib/proctor/client/media";
+import { sebProof } from "@/lib/proctor/client/seb";
 import type { Baseline } from "@/lib/proctor/client/vision";
 import type { EndReason, SessionBootstrap } from "@/lib/proctor/protocol";
 
@@ -22,6 +23,7 @@ export interface ReadyMedia {
   media: AcquiredMedia;
   video: HTMLVideoElement;
   landmarker: FaceLandmarker;
+  objectDetector: ObjectDetector;
   baseline: Baseline;
 }
 
@@ -58,7 +60,7 @@ export default function ExamApp({ code }: { code: string }) {
     try {
       boot = await api<SessionBootstrap>("/api/proctor/session", {
         method: "POST",
-        json: { action: "start", examCode: exam.code, client: collectClientInfo(ready.media) },
+        json: { action: "start", examCode: exam.code, client: collectClientInfo(ready.media), seb: await sebProof() },
       });
     } catch (e) {
       if (e instanceof ApiError && e.code === "no_access") {

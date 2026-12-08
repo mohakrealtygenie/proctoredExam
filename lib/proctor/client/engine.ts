@@ -1,10 +1,11 @@
-import type { FaceLandmarker } from "@mediapipe/tasks-vision";
+import type { FaceLandmarker, ObjectDetector } from "@mediapipe/tasks-vision";
 
 import { specOf, type EventType } from "../catalog";
 import type { EndReason, EndResponse, Heartbeat, SessionBootstrap } from "../protocol";
 import { AudioMonitor } from "./audio-monitor";
 import { EnvironmentMonitor, isFullscreen, releaseKeyboardLock, type EnvironmentState } from "./environment-monitor";
 import { FaceMonitor, type Emit, type EmitOptions } from "./face-monitor";
+import { GadgetMonitor } from "./gadget-monitor";
 import { IntegrityMonitor } from "./integrity-monitor";
 import type { AcquiredMedia } from "./media";
 import { Store } from "./store";
@@ -39,6 +40,7 @@ export interface EngineOptions {
   media: AcquiredMedia;
   video: HTMLVideoElement;
   landmarker: FaceLandmarker;
+  objectDetector: ObjectDetector;
   baseline: Baseline;
 }
 
@@ -51,6 +53,7 @@ export class ProctorEngine {
   readonly store: Store<EngineState>;
   private transport!: Transport;
   private face!: FaceMonitor;
+  private gadgets!: GadgetMonitor;
   private audio!: AudioMonitor;
   private environment!: EnvironmentMonitor;
   private integrity!: IntegrityMonitor;
@@ -93,7 +96,7 @@ export class ProctorEngine {
   }
 
   private async init(): Promise<void> {
-    const { boot, media, video, landmarker, baseline } = this.opts;
+    const { boot, media, video, landmarker, objectDetector, baseline } = this.opts;
     const config = boot.config;
 
     this.transport = await Transport.create(boot, {
@@ -104,6 +107,7 @@ export class ProctorEngine {
     });
 
     this.face = new FaceMonitor(landmarker, video, config, baseline, this.emit, (faceCount) => this.store.set({ faceCount }));
+    this.gadgets = new GadgetMonitor(objectDetector, video, this.emit);
     this.audio = new AudioMonitor(media.stream, config, this.emit);
     this.environment = new EnvironmentMonitor(this.emit, (env) => this.store.set({ env }));
     this.integrity = new IntegrityMonitor(this.emit);
@@ -117,6 +121,7 @@ export class ProctorEngine {
     if (media.virtualCamera) this.emit("VIRTUAL_CAMERA", { camera: media.camera.label.slice(0, 80), match: media.virtualCamera });
 
     this.face.start();
+    this.gadgets.start();
     await this.audio.start();
     this.environment.start();
     this.integrity.start();
@@ -242,6 +247,7 @@ export class ProctorEngine {
     const now = performance.now();
     // Flush first so open conditions are closed with their durations.
     this.face?.stop();
+    this.gadgets?.stop();
     this.audio?.stop();
     this.environment?.stop();
     this.integrity?.stop();

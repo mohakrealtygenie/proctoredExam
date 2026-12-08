@@ -9,6 +9,7 @@ import type { EndReason } from "@/lib/proctor/protocol";
 
 import { CheckIcon, WarningIcon } from "../icons";
 import { buttonClasses, cx } from "../ui";
+import { useInsideSeb } from "./seb-steps";
 
 const REASON_COPY: Partial<Record<EndReason, string>> = {
   fullscreen_exit: "Your exam was submitted automatically because you left full screen.",
@@ -41,6 +42,7 @@ export function Finished({
         : null;
 
   const warn = terminated || lost;
+  const inSeb = useInsideSeb();
 
   return (
     <main className="flex flex-1 items-start justify-center px-4 pt-16 pb-20 sm:items-center sm:py-16">
@@ -84,9 +86,16 @@ export function Finished({
         </div>
 
         <div className="animate-enter mt-8 text-center" style={{ animationDelay: "120ms" }}>
-          <Link href="/" className={buttonClasses("primary", "lg", "min-w-[200px]")}>
-            Back to my exams
-          </Link>
+          {inSeb ? (
+            // Safe Exam Browser closes itself when it reaches its quit link.
+            <a href="/seb/quit" className={buttonClasses("primary", "lg", "min-w-[200px]")}>
+              Quit Safe Exam Browser
+            </a>
+          ) : (
+            <Link href="/" className={buttonClasses("primary", "lg", "min-w-[200px]")}>
+              Back to my exams
+            </Link>
+          )}
         </div>
       </div>
     </main>

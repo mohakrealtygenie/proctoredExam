@@ -1,5 +1,7 @@
 import "server-only";
 
+import { sebRequired } from "./seb";
+
 /**
  * Exam invitations through Resend (https://resend.com/docs/api-reference/emails/send-batch-emails).
  * Uses the HTTP API directly, so there is no SDK dependency. Each recipient gets
@@ -66,22 +68,51 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+const SEB_DOWNLOAD = "https://safeexambrowser.org/download_en.html";
+
 function beforeYouStart(): string[] {
+  if (!sebRequired()) {
+    return [
+      "Use a laptop or desktop computer with Google Chrome or Microsoft Edge.",
+      "Check that your webcam and microphone work. You will be asked to allow access to both.",
+      "Sit alone in a quiet, well-lit room. Keep your phone, notes and books away from your desk.",
+      "Use a stable internet connection and keep your charger plugged in.",
+    ];
+  }
   return [
-    "Use a laptop or desktop computer with Google Chrome or Microsoft Edge.",
-    "Check that your webcam and microphone work. You will be asked to allow access to both.",
-    "Sit alone in a quiet, well-lit room. Keep your phone, notes and books away from your desk.",
+    `Install Safe Exam Browser (free, Windows or macOS) from ${SEB_DOWNLOAD}. The exam only opens in Safe Exam Browser. Phones, tablets and Chromebooks cannot be used.`,
+    "Use a laptop or desktop with a working webcam and its built-in microphone. Disconnect earbuds, headphones and any extra monitors.",
+    "Quit every other app before you start, including messaging, music, screen sharing and screen recording apps. Safe Exam Browser will ask you to close them.",
+    "Sit alone in a quiet, well-lit room. Keep your phone, books and notes off your desk and out of reach.",
     "Use a stable internet connection and keep your charger plugged in.",
   ];
 }
 
-function duringTheExam(exam: InviteExam): string[] {
+function howToOpen(): string[] {
   return [
-    exam.strictFocus
-      ? "The exam runs in full screen. If you exit full screen, switch tabs or minimise the window, your exam is submitted immediately."
-      : "The exam runs in full screen. If you exit full screen or switch tabs, your exam is submitted immediately.",
-    "Do not close or refresh the page. Doing so ends your attempt.",
-    "Your camera, microphone and screen activity are monitored for the whole exam.",
+    "Open the exam link above. It opens the exam page in your normal browser.",
+    "On that page, click “Open in Safe Exam Browser” and allow your browser to open the app.",
+    "Safe Exam Browser fills your screen. Sign in with your LMS email and password and open the exam.",
+    "Complete the system check (camera, microphone, desk check), then start.",
+  ];
+}
+
+function duringTheExam(exam: InviteExam): string[] {
+  if (!sebRequired()) {
+    return [
+      exam.strictFocus
+        ? "The exam runs in full screen. If you exit full screen, switch tabs or minimise the window, your exam is submitted immediately."
+        : "The exam runs in full screen. If you exit full screen or switch tabs, your exam is submitted immediately.",
+      "Do not close or refresh the page. Doing so ends your attempt.",
+      "Your camera, microphone and screen activity are monitored for the whole exam.",
+      "Your answers are saved as you go, and the exam is submitted automatically when time runs out.",
+    ];
+  }
+  return [
+    "Safe Exam Browser locks your computer: you cannot switch apps, open tabs, take screenshots, or share or record your screen.",
+    "Quitting Safe Exam Browser or closing the exam page submits your exam immediately.",
+    "Your camera and microphone stay on. Phones, other screens, books, notes, earbuds and headphones are detected and reported.",
+    "Stay in view of the camera and do not talk. Nobody else may be in the room.",
     "Your answers are saved as you go, and the exam is submitted automatically when time runs out.",
   ];
 }
@@ -119,6 +150,8 @@ function render(exam: InviteExam, to: InviteRecipient, link: string): { subject:
   if (exam.closesAt) details.push(["Closes", formatWhen(exam.closesAt)]);
   const before = beforeYouStart();
   const during = duringTheExam(exam);
+  const seb = sebRequired();
+  const open = seb ? howToOpen() : [];
 
   const text = [
     greeting,
@@ -127,12 +160,13 @@ function render(exam: InviteExam, to: InviteRecipient, link: string): { subject:
     "",
     ...details.map(([k, v]) => `${k}: ${v}`),
     "",
-    `Start the exam: ${link}`,
+    `Open the exam: ${link}`,
     "Sign in with your LMS email and password.",
     "",
     "Before you start",
     ...before.map((r, i) => `${i + 1}. ${r}`),
     "",
+    ...(seb ? ["How to open the exam", ...open.map((r, i) => `${i + 1}. ${r}`), ""] : []),
     "During the exam",
     ...during.map((r, i) => `${i + 1}. ${r}`),
     "",
@@ -167,11 +201,13 @@ ${p(e(intro))}
 ${details.map(([k, v]) => `<tr><td style="padding:2px 24px 2px 0;color:${MUTED};white-space:nowrap;vertical-align:top">${e(k)}</td><td style="padding:2px 0;color:${TEXT}">${e(v)}</td></tr>`).join("\n")}
 </table>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px"><tr><td style="border-radius:6px;background:${BRAND}">
-<a href="${e(link)}" style="display:inline-block;padding:11px 22px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px">Start the exam</a>
+<a href="${e(link)}" style="display:inline-block;padding:11px 22px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px">${seb ? "Open the exam" : "Start the exam"}</a>
 </td></tr></table>
 ${p("Sign in with your LMS email and password.", `font-size:14px;color:${MUTED}`)}
+${seb ? p(`This exam must be taken in <strong>Safe Exam Browser</strong>. <a href="${SEB_DOWNLOAD}" style="color:${BRAND}">Download it here</a> before exam day.`, "margin-top:20px") : ""}
 ${heading("Before you start")}
 ${list(before)}
+${seb ? heading("How to open the exam") + list(open) : ""}
 ${heading("During the exam")}
 ${list(during)}
 <p style="margin:24px 0 0;font-size:15px;line-height:1.6;color:${TEXT}"><strong>${e(attemptsLine)}</strong></p>

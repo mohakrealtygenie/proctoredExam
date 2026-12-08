@@ -28,6 +28,8 @@ export interface StudentExam {
   opensAt: number | null;
   closesAt: number | null;
   strictFocus: boolean;
+  /** The exam can only be taken in Safe Exam Browser. */
+  requireSeb: boolean;
   attemptsUsed: number;
   attemptsAllowed: number;
   availability: Availability;

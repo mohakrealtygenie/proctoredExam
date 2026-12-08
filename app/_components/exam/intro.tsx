@@ -9,6 +9,7 @@ import type { StudentExam } from "@/lib/exam-types";
 import { CameraIcon, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, ExpandIcon, FlagIcon, LockIcon, WarningIcon } from "../icons";
 import { attemptsLeft, availabilityBadge } from "../student/student-home";
 import { Button, Dot, Notice, cx } from "../ui";
+import { SebSteps, useInsideSeb } from "./seb-steps";
 import { ExamSteps } from "./steps";
 
 function Rule({ icon, title, children, critical }: { icon: ReactNode; title: string; children: ReactNode; critical?: boolean }) {
@@ -36,6 +37,8 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () => void }) {
   const [consent, setConsent] = useState(false);
+  const inSeb = useInsideSeb();
+  const needsSeb = exam.requireSeb && !inSeb;
   const left = attemptsLeft(exam);
   const status = availabilityBadge(exam);
   const canStart = exam.availability === "available" || exam.availability === "in_progress";
@@ -52,6 +55,16 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
   }
 
   const rules: { icon: ReactNode; title: string; body: string; critical?: boolean }[] = [
+    ...(exam.requireSeb
+      ? [
+          {
+            icon: <LockIcon size={17} />,
+            title: "Safe Exam Browser only",
+            body: "The exam runs in Safe Exam Browser, which locks your computer: no other apps, tabs, screenshots or screen sharing.",
+            critical: true,
+          },
+        ]
+      : []),
     {
       icon: <ExpandIcon size={17} />,
       title: "Stay in full screen",
@@ -72,6 +85,12 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
       icon: <CameraIcon size={17} />,
       title: "Camera and microphone stay on",
       body: "Keep your face in view and work alone. Nothing is recorded.",
+    },
+    {
+      icon: <CameraIcon size={17} />,
+      title: "No phones, earbuds or notes",
+      body: "The camera checks for phones, other screens, books and notes. Connected earbuds or headphones are flagged.",
+      critical: true,
     },
     { icon: <ClockIcon size={17} />, title: `${exam.durationMinutes} minutes, timed`, body: "Starts when the exam opens. At zero, your answers are submitted." },
     { icon: <CheckIcon size={17} />, title: "Answers save as you go", body: "Change them any time before you submit. Blank answers score zero." },
@@ -134,7 +153,9 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
 
         {/* Action: under the summary on desktop, after the rules on phones */}
         <section className="animate-enter self-start lg:col-start-1 lg:row-start-2" style={{ animationDelay: "80ms" }}>
-          {blocked ? (
+          {!blocked && needsSeb ? (
+            <SebSteps />
+          ) : blocked ? (
             <div className="flex gap-3 rounded-[18px] bg-surface p-5 ring-1 ring-line">
               <span className="mt-0.5 shrink-0 text-muted">
                 <LockIcon size={18} />

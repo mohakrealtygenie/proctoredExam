@@ -1,5 +1,13 @@
 import type { Emit } from "./face-monitor";
+import { insideSeb } from "./seb";
 import { Sustained } from "./sustained";
+
+/**
+ * Safe Exam Browser replaces these getters itself so the exam page always reads as visible and
+ * full screen while SEB holds the screen. Inside SEB (verified by the server before the attempt
+ * starts, with no extensions or developer console) that is not tampering.
+ */
+const SEB_MANAGED_APIS = new Set(["Document.hidden", "Document.visibilityState", "Document.fullscreenElement"]);
 
 /**
  * Anti-tamper checks. None of these make the browser trustworthy (nothing
@@ -159,6 +167,7 @@ export class IntegrityMonitor {
         continue;
       }
       if (fn === undefined) continue; // API not present in this browser
+      if (SEB_MANAGED_APIS.has(api.name) && insideSeb()) continue;
       if (!this.isPristine(fn, api.expected)) {
         this.once(`api:${api.name}`, () => this.emit("API_TAMPERING", { api: api.name, kind: "overridden" }));
       }
