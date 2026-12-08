@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { SessionUser } from "@/lib/exam-types";
 
 import { signOut } from "./api";
-import { AppMark, LogoutIcon } from "./icons";
+import { BrandLockup, LogoutIcon } from "./icons";
 import { IconButton, cx } from "./ui";
 
 export function initials(name: string): string {
@@ -31,8 +31,7 @@ export function AppHeader({ user, children, wide }: { user: SessionUser | null; 
     <header className="material sticky top-0 z-30 border-b border-line">
       <div className={cx("mx-auto flex h-14 w-full items-center gap-4 px-4 sm:px-6", wide ? "max-w-[1400px]" : "max-w-5xl")}>
         <Link href="/" className="focus-ring flex items-center gap-2.5 rounded-lg">
-          <AppMark size={26} />
-          <span className="text-[17px] font-semibold tracking-[-0.02em]">Exams</span>
+          <BrandLockup size={30} />
         </Link>
         <div className="flex-1">{children}</div>
         {user?.isAdmin && (

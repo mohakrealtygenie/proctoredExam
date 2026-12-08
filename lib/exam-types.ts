@@ -15,7 +15,7 @@ export interface SessionUser {
 
 // ── Student side (never contains answers or scores) ─────────────────────────
 
-export type Availability = "available" | "upcoming" | "closed" | "in_progress" | "no_attempts";
+export type Availability = "available" | "upcoming" | "closed" | "in_progress" | "no_attempts" | "no_access";
 
 export interface StudentExam {
   code: string;
@@ -191,4 +191,48 @@ export interface ParsePreview {
   warnings: { number?: number; message: string }[];
   stats: { questionCount: number; answeredCount: number; explanationCount: number; sections: string[] };
   source: { questionsFile: string; answersFile: string; questionsSha256: string; answersSha256: string; questionPages: number; answerPages: number };
+}
+
+/** An LMS course (one batch of it), as listed when granting exam access. */
+export interface CourseLite {
+  id: string;
+  title: string;
+  batchNumber: number;
+  /** How many batches the course has; the batch number is only worth showing when > 1. */
+  batchCount: number;
+  status: string;
+  /** Students actively enrolled. */
+  studentCount: number;
+  /** Of those, how many already have access to this exam. */
+  grantedCount: number;
+}
+
+/** A student actively enrolled in at least one LMS course, with their access to one exam. */
+export interface EnrolledStudent {
+  id: string;
+  name: string;
+  email: string;
+  courses: { id: string; title: string; batchNumber: number }[];
+  hasAccess: boolean;
+  attemptsUsed: number;
+  attemptsAllowed: number;
+}
+
+export interface GrantRequest {
+  /** Every active student of these courses. */
+  courseIds: string[];
+  /** And these students. */
+  userIds: string[];
+  /** Added on top of the exam's own limit (and on top of what a student already has). */
+  extraAttempts: number;
+  /** Email each student the exam link and rules. */
+  notify: boolean;
+}
+
+export interface GrantSummary {
+  students: number;
+  newlyGranted: number;
+  alreadyHadAccess: number;
+  skipped: number;
+  email: { requested: boolean; sent: number; failed: number; withoutAttempts: number; error: string | null };
 }

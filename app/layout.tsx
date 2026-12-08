@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Exams", template: "%s · Exams" },
+  title: { default: "Proctored Exams · Vipin Garg", template: "%s · Proctored Exams" },
   description: "Proctored online exams.",
   robots: { index: false, follow: false },
 };

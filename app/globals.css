@@ -176,10 +176,40 @@ body {
 .animate-sheet {
   animation: sheet-in 280ms var(--ease-out) both;
 }
+/* Menus grow out of the button that opened them (set transform-origin to the trigger side). */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-pop {
+  animation: pop-in 160ms var(--ease-out) both;
+}
+/* Floating bars rise from the bottom edge they rest on. */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-rise {
+  animation: rise-in 260ms var(--ease-out) both;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .animate-enter,
-  .animate-sheet {
+  .animate-sheet,
+  .animate-pop,
+  .animate-rise {
     animation: fade-in 160ms ease both;
   }
   .pressable:active:not(:disabled) {

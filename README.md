@@ -3,7 +3,7 @@
 Proctored online exams on Next.js 16, sharing users and the database with the LMS.
 
 - **Students** sign in with their LMS email and password, see published exams, and take them in a locked, full-screen, camera-monitored room. When they finish they see a thank-you page, never a score.
-- **Admins** (LMS `role = 'admin'`) create exams by uploading a question-paper PDF and its answer-key PDF, review the parsed result, publish, watch live attempts, read results and the proctoring timeline for every attempt, export CSV, and grant extra attempts.
+- **Admins** (LMS `role = 'admin'`) create exams by uploading a question-paper PDF and its answer-key PDF, review the parsed result, publish, give students access (by course, batch or one by one, optionally emailing them the link), watch live attempts, read results and the proctoring timeline for every attempt, export CSV, and grant extra attempts.
 
 | Area | URL |
 | --- | --- |
@@ -27,6 +27,7 @@ Requires Node 22.13+.
 
 Everything this app stores lives in its own **`proctor`** schema. It never alters or writes LMS tables:
 
+- `public.courses` and `public.enrollments` are **read only**, so admins pick students by course or batch and only ever see actively enrolled students.
 - `public.users` is **read only**, for sign-in (bcrypt hashes) and the admin's user search. Deactivating or deleting a user in the LMS locks them out here on their next request.
 - Nothing in `proctor` has a foreign key to LMS tables, so it can never block or cascade into LMS writes.
 - Migrations are tracked in `proctor.schema_migrations`, separate from the LMS's own `public.schema_migrations`.
@@ -39,7 +40,7 @@ Everything this app stores lives in its own **`proctor`** schema. It never alter
 | `sessions` | One row per attempt: status, end reason, timing, device info, and the server-computed result |
 | `answers` | Latest answer per question per attempt, with change count and time |
 | `events` | Every interaction and proctoring signal, with client and server timestamps, severity and risk points |
-| `attempt_allowances` | Extra attempts an admin granted to a user |
+| `attempt_allowances` | Who may take an exam (a row means access) and any extra attempts on top of the exam's limit |
 | `auth_sessions`, `audit_log` | Hashed sign-in tokens; sign-ins and admin actions |
 
 ## Question paper and answer key format
@@ -54,7 +55,9 @@ Nothing is saved until the admin reviews the preview. Errors (missing answers, a
 
 ## Exam rules (enforced on the server)
 
-- **One attempt** per student unless the exam allows more or an admin grants extra (Exam → Attempts, or "Allow another" on a result row). Starting is serialised per user, so double-clicks cannot create two attempts.
+- **Access is granted, never assumed.** Nobody can start an exam until an admin gives them access (Exam → Access): a whole course or batch, any selection of its students, or one student at a time. Students without access don't see the exam in their list, and the server refuses to start it.
+- **Email is the admin's choice.** Every grant asks whether to email the students. With "Yes", each student gets their own email (Resend; `RESEND_API_KEY`, `EMAIL_FROM`) with the exam link, their attempts and the exam rules. With "No", nothing is sent, and the exam simply appears in their list.
+- **One attempt** per student unless the exam allows more or an admin grants extra (Exam → Access, or "Allow another" on a result row). Starting is serialised per user, so double-clicks cannot create two attempts.
 - **Full screen is mandatory.** The exam starts only once full screen is active. Leaving it (Esc, or switching tabs, which exits full screen) **submits immediately** and uses up the attempt. In Chrome/Edge a single Esc tap is captured by the Keyboard Lock API; holding Esc still exits.
 - **Strict focus** (on by default, per exam): hiding the page (another app, minimising, locking the screen) also submits.
 - **Closing or reloading** the page submits. Reopening the exam later closes the old attempt as "Closed or reloaded page"; it cannot be resumed.

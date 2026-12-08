@@ -37,7 +37,7 @@ const RESULT_COLUMNS = `
   s.id, s.exam_id, s.user_id, s.user_name, s.user_email, s.attempt_no, s.status, s.end_reason, s.started_at, s.ended_at,
   s.score, s.max_score, s.percent, s.correct_count, s.incorrect_count, s.unanswered_count, s.passed, s.risk_score, s.flag_count,
   (SELECT count(*)::int FROM proctor.sessions x WHERE x.exam_id = s.exam_id AND x.user_id = s.user_id) AS attempts_used,
-  (e.max_attempts + coalesce((SELECT a.extra_attempts FROM proctor.attempt_allowances a WHERE a.exam_id = s.exam_id AND a.user_id = s.user_id), 0))::int AS attempts_allowed`;
+  coalesce((SELECT e.max_attempts + a.extra_attempts FROM proctor.attempt_allowances a WHERE a.exam_id = s.exam_id AND a.user_id = s.user_id), 0)::int AS attempts_allowed`;
 
 function resultFrom(r: ResultSqlRow): ResultRow {
   const startedAt = msOrThrow(r.started_at);
@@ -290,10 +290,14 @@ export async function searchLmsUsers(q: string): Promise<LmsUserLite[]> {
   if (term.length < 2) return [];
   const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const rows = await query<{ id: string; first_name: string; last_name: string; email: string; role: string }>(
-    `SELECT id, first_name, last_name, email, role FROM public.users
-      WHERE deleted_at IS NULL AND is_active
-        AND (lower(email) LIKE $1 OR lower(first_name || ' ' || last_name) LIKE $1)
-      ORDER BY lower(email) LIMIT 20`,
+    // Only students actively enrolled in a course, never every LMS account.
+    `SELECT u.id, u.first_name, u.last_name, u.email, u.role FROM public.users u
+      WHERE u.deleted_at IS NULL AND u.is_active
+        AND (lower(u.email) LIKE $1 OR lower(u.first_name || ' ' || u.last_name) LIKE $1)
+        AND EXISTS (SELECT 1 FROM public.enrollments en JOIN public.courses c ON c.id = en.course_id
+                     WHERE en.user_id = u.id AND c.deleted_at IS NULL AND en.status = 'active'
+                       AND (en.expires_at IS NULL OR en.expires_at > now()))
+      ORDER BY lower(u.email) LIMIT 20`,
     [like],
   );
   return rows.map((r) => ({ id: r.id, name: `${r.first_name} ${r.last_name}`.trim() || r.email, email: r.email, role: r.role }));

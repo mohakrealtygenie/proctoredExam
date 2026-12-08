@@ -6,7 +6,7 @@ import { Suspense, type ReactNode } from "react";
 
 import { signOut, useSessionUser } from "../api";
 import { Avatar } from "../app-header";
-import { AppMark, DocIcon, GridIcon, LogoutIcon, PlusIcon, UsersIcon } from "../icons";
+import { AppMark, BrandLockup, DocIcon, GridIcon, LogoutIcon, PlusIcon, UsersIcon } from "../icons";
 import { EmptyState, buttonClasses, cx } from "../ui";
 
 const NAV = [
@@ -76,11 +76,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh flex-1">
       <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col border-r border-line bg-[#f0f0f3]/80 px-3 py-4 md:flex">
         <Link href="/admin" className="focus-ring mb-6 flex items-center gap-2.5 rounded-lg px-2">
-          <AppMark size={28} />
-          <div className="leading-tight">
-            <p className="text-[15px] font-semibold tracking-[-0.015em]">Exams</p>
-            <p className="text-[12px] text-muted">Admin</p>
-          </div>
+          <BrandLockup size={34} />
         </Link>
         <nav className="flex flex-col gap-0.5" aria-label="Admin">
           <Suspense fallback={<NavLinks pathname={null} layout="side" />}>

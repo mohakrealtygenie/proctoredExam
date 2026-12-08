@@ -397,15 +397,27 @@ export async function deleteExam(admin: AuthUser, id: string, ip: string): Promi
 
 // ── Attempts allowed ───────────────────────────────────────────────────────
 
-export async function attemptCounts(examId: string, userId: string, client?: Queryable): Promise<{ used: number; allowed: number }> {
-  const row = await queryOne<{ used: number; allowed: number }>(
+/**
+ * Nobody may take an exam until an admin grants access (a row in
+ * proctor.attempt_allowances). With access, a student gets the exam's
+ * max_attempts plus any extra attempts granted; without it, none.
+ */
+export async function attemptCounts(
+  examId: string,
+  userId: string,
+  client?: Queryable,
+): Promise<{ used: number; allowed: number; hasAccess: boolean }> {
+  const row = await queryOne<{ used: number; allowed: number; has_access: boolean }>(
     `SELECT (SELECT count(*)::int FROM proctor.sessions WHERE exam_id = e.id AND user_id = $2) AS used,
-            e.max_attempts + coalesce((SELECT extra_attempts FROM proctor.attempt_allowances WHERE exam_id = e.id AND user_id = $2), 0) AS allowed
-       FROM proctor.exams e WHERE e.id = $1`,
+            (a.user_id IS NOT NULL) AS has_access,
+            CASE WHEN a.user_id IS NULL THEN 0 ELSE e.max_attempts + a.extra_attempts END::int AS allowed
+       FROM proctor.exams e
+       LEFT JOIN proctor.attempt_allowances a ON a.exam_id = e.id AND a.user_id = $2
+      WHERE e.id = $1`,
     [examId, userId],
     client,
   );
-  return row ?? { used: 0, allowed: 0 };
+  return row ? { used: row.used, allowed: row.allowed, hasAccess: row.has_access } : { used: 0, allowed: 0, hasAccess: false };
 }
 
 // ── Student side ───────────────────────────────────────────────────────────
@@ -413,6 +425,7 @@ export async function attemptCounts(examId: string, userId: string, client?: Que
 type StudentRow = ExamRow & {
   used: number;
   allowed: number;
+  has_access: boolean;
   last_status: SessionStatus | null;
   last_started_at: Date | null;
   last_ended_at: Date | null;
@@ -421,7 +434,8 @@ type StudentRow = ExamRow & {
 const STUDENT_SQL = `
   SELECT e.*,
          coalesce(u.used, 0)::int AS used,
-         (e.max_attempts + coalesce(a.extra_attempts, 0))::int AS allowed,
+         (a.user_id IS NOT NULL) AS has_access,
+         CASE WHEN a.user_id IS NULL THEN 0 ELSE e.max_attempts + a.extra_attempts END::int AS allowed,
          l.status AS last_status, l.started_at AS last_started_at, l.ended_at AS last_ended_at
     FROM proctor.exams e
     LEFT JOIN proctor.attempt_allowances a ON a.exam_id = e.id AND a.user_id = $1
@@ -433,6 +447,7 @@ const STUDENT_SQL = `
 
 function availability(row: StudentRow, now: number): Availability {
   if (row.last_status === "active") return "in_progress";
+  if (!row.has_access) return row.used > 0 ? "no_attempts" : "no_access";
   if (row.used >= row.allowed) return "no_attempts";
   if (row.status !== "published") return "closed";
   if (row.closes_at && row.closes_at.getTime() <= now) return "closed";
@@ -461,11 +476,15 @@ function studentExamFrom(row: StudentRow, now: number): StudentExam {
   };
 }
 
-/** Published exams, plus closed ones the student has attempted. Never includes answers or scores. */
+/**
+ * Published exams the student has been given access to, plus exams they have
+ * already attempted. Never includes answers or scores.
+ */
 export async function listStudentExams(user: AuthUser): Promise<StudentExam[]> {
   const rows = await query<StudentRow>(
     `${STUDENT_SQL}
-      WHERE e.status = 'published' OR (e.status = 'closed' AND coalesce(u.used, 0) > 0)
+      WHERE (e.status = 'published' AND (a.user_id IS NOT NULL OR coalesce(u.used, 0) > 0))
+         OR (e.status = 'closed' AND coalesce(u.used, 0) > 0)
       ORDER BY (e.status = 'published') DESC, e.opens_at NULLS FIRST, e.created_at DESC`,
     [user.id],
   );

@@ -34,8 +34,9 @@ export function LoginForm() {
     <main className="flex flex-1 items-center justify-center px-4 py-16">
       <div className="animate-enter w-full max-w-[380px]">
         <div className="mb-8 flex flex-col items-center text-center">
-          <AppMark size={52} />
-          <h1 className="text-title mt-5">Sign in to Exams</h1>
+          <AppMark size={60} />
+          <span className="text-eyebrow mt-4 rounded-full bg-[#10225c]/[0.08] px-2.5 py-1 text-[#10225c]">Proctored Exams</span>
+          <h1 className="text-title mt-3">Sign in to your exams</h1>
           <p className="mt-1.5 text-[15px] text-muted">Use the same email and password as your learning portal.</p>
         </div>
         <form onSubmit={submit} className="space-y-4 rounded-[22px] bg-surface p-6 shadow-[var(--shadow-md)] ring-1 ring-line" noValidate>

@@ -19,9 +19,10 @@ import {
 } from "@/lib/proctor/client/media";
 import { calibrate, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
 
-import { CameraIcon, CheckIcon, ExpandIcon, MicIcon, WarningIcon } from "../icons";
-import { Button, Card, Notice, Select, Spinner, cx, type Tone } from "../ui";
+import { CameraIcon, CheckIcon, ChevronLeft, ExpandIcon, MicIcon } from "../icons";
+import { Button, Notice, Select, Spinner, cx, type Tone } from "../ui";
 import { CameraPreview } from "./camera-preview";
+import { ExamSteps } from "./steps";
 import type { ReadyMedia } from "./exam-app";
 
 type CheckState = "pending" | "running" | "pass" | "warn" | "fail";
@@ -244,139 +245,180 @@ export function SystemCheck({
   const ready = checks.every((c) => c.state === "pass" || c.state === "warn");
 
   const passed = checks.filter((c) => c.state === "pass" || c.state === "warn").length;
+  const failed = checks.some((c) => c.state === "fail");
+  const canCalibrate = !!acquired && !!landmarker && !virtual && calibration.state !== "running";
 
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-10 pb-16 sm:px-6">
-      <button type="button" className="focus-ring rounded text-[14px] text-accent hover:underline disabled:opacity-40" onClick={onBack} disabled={starting}>
-        ‹ Back
-      </button>
-      <div className="mt-6 grid gap-8 lg:grid-cols-[1fr_1.05fr]">
-        <section className="animate-enter space-y-4">
-          <div>
-            <h1 className="text-title">System check</h1>
-            <p className="mt-1 text-[15px] text-muted">
-              {exam.title} · {passed} of {checks.length} ready
-            </p>
-          </div>
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          className="focus-ring -ml-1 inline-flex items-center gap-0.5 rounded-full py-1 pr-2 pl-1 text-[14px] text-accent hover:bg-accent-soft disabled:opacity-40"
+          onClick={onBack}
+          disabled={starting}
+        >
+          <ChevronLeft size={16} /> Rules
+        </button>
+        <ExamSteps current={2} />
+      </div>
 
+      <div className="animate-enter mt-8">
+        <h1 className="text-title">Check your setup</h1>
+        <p className="mt-1 text-[15px] text-muted text-pretty">
+          {exam.title} · takes about a minute. Your camera and microphone are only analysed on this device.
+        </p>
+      </div>
+
+      <div className="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
+        <section className="animate-enter space-y-3">
           {acquired ? (
-            <CameraPreview stream={acquired.media.stream} className="rounded-[18px] shadow-[var(--shadow-md)]">
-              <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div
-                  className={cx(
-                    "h-[62%] w-[38%] rounded-[50%] border-2 border-dashed transition-colors duration-200",
-                    calibration.state === "pass" ? "border-[#34c759]" : calibration.state === "running" ? "border-white" : "border-white/50",
-                  )}
-                />
-              </div>
-              {calibration.state === "running" && (
-                <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
-                  <div className="h-full bg-white transition-[width] duration-150" style={{ width: `${Math.round(calibration.progress * 100)}%` }} />
+            <div className="overflow-hidden rounded-[20px] bg-surface shadow-[var(--shadow-md)] ring-1 ring-line">
+              <CameraPreview stream={acquired.media.stream} className="">
+                <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div
+                    className={cx(
+                      "h-[62%] w-[38%] rounded-[50%] border-2 transition-colors duration-200",
+                      calibration.state === "pass" ? "border-[#34c759]" : calibration.state === "running" ? "border-white" : "border-dashed border-white/60",
+                    )}
+                  />
                 </div>
-              )}
-            </CameraPreview>
+                <p
+                  className="absolute inset-x-0 bottom-3 mx-auto w-fit max-w-[90%] rounded-full bg-black/55 px-3 py-1.5 text-center text-[12px] font-medium text-white backdrop-blur"
+                  aria-live="polite"
+                >
+                  {calibration.state === "pass" ? "Calibrated" : calibration.message}
+                </p>
+                {calibration.state === "running" && (
+                  <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                    <div className="h-full bg-white transition-[width] duration-150" style={{ width: `${Math.round(calibration.progress * 100)}%` }} />
+                  </div>
+                )}
+              </CameraPreview>
+              <div className="space-y-4 px-4 py-4 sm:px-5">
+                <div className="flex items-center gap-3">
+                  <MicIcon size={17} className="shrink-0 text-muted" />
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}>
+                    <div className="h-full rounded-full bg-[#34c759] transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
+                  </div>
+                  <span className="w-20 text-right text-[12px] text-muted">Say something</span>
+                </div>
+                {devices && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block min-w-0">
+                      <span className="mb-1 block text-[12px] font-medium text-muted">Camera</span>
+                      <Select
+                        value={acquired.media.camera.getSettings().deviceId ?? ""}
+                        onChange={(e) => void enableMedia(e.target.value, acquired.media.microphone?.getSettings().deviceId)}
+                        disabled={mediaBusy || calibration.state === "running"}
+                      >
+                        {devices.cameras.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <label className="block min-w-0">
+                      <span className="mb-1 block text-[12px] font-medium text-muted">Microphone</span>
+                      <Select
+                        value={acquired.media.microphone?.getSettings().deviceId ?? ""}
+                        onChange={(e) => void enableMedia(acquired.media.camera.getSettings().deviceId, e.target.value)}
+                        disabled={mediaBusy || calibration.state === "running"}
+                      >
+                        {devices.microphones.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
-            <Card className="flex aspect-[4/3] flex-col items-center justify-center gap-4 p-6 text-center">
-              <span className="flex size-14 items-center justify-center rounded-full bg-accent-soft text-accent">
+            <div className="flex aspect-[4/3] flex-col items-center justify-center gap-4 rounded-[20px] bg-surface p-6 text-center shadow-[var(--shadow-sm)] ring-1 ring-line">
+              <span className="flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">
                 <CameraIcon size={26} />
               </span>
-              <p className="max-w-xs text-[14px] text-muted text-pretty">
-                Your browser will ask for camera and microphone access. Choose your built-in or USB webcam, not a virtual camera.
-              </p>
-              <Button onClick={() => void enableMedia()} disabled={mediaBusy}>
-                {mediaBusy && <Spinner />} Turn on camera and microphone
-              </Button>
-            </Card>
-          )}
-
-          {acquired && (
-            <Card className="space-y-4 p-4">
-              <div className="flex items-center gap-3">
-                <MicIcon size={18} className="shrink-0 text-muted" />
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3">
-                  <div className="h-full rounded-full bg-[#34c759] transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
-                </div>
+              <div>
+                <p className="text-[17px] font-semibold tracking-[-0.015em]">Turn on your camera and microphone</p>
+                <p className="mx-auto mt-1 max-w-xs text-[14px] text-muted text-pretty">
+                  Your browser will ask for permission. Choose your built-in or USB webcam, not a virtual camera.
+                </p>
               </div>
-              {devices && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="mb-1 block text-[12px] font-medium text-muted">Camera</span>
-                    <Select
-                      value={acquired.media.camera.getSettings().deviceId ?? ""}
-                      onChange={(e) => void enableMedia(e.target.value, acquired.media.microphone?.getSettings().deviceId)}
-                      disabled={mediaBusy || calibration.state === "running"}
-                    >
-                      {devices.cameras.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[12px] font-medium text-muted">Microphone</span>
-                    <Select
-                      value={acquired.media.microphone?.getSettings().deviceId ?? ""}
-                      onChange={(e) => void enableMedia(acquired.media.camera.getSettings().deviceId, e.target.value)}
-                      disabled={mediaBusy || calibration.state === "running"}
-                    >
-                      {devices.microphones.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                </div>
-              )}
-            </Card>
+              <Button onClick={() => void enableMedia()} disabled={mediaBusy}>
+                {mediaBusy && <Spinner />} Allow camera and microphone
+              </Button>
+            </div>
           )}
         </section>
 
         <section className="animate-enter space-y-4" style={{ animationDelay: "60ms" }}>
-          <Card>
-            <ul className="divide-y divide-line">
-              {checks.map((c) => (
-                <li key={c.label} className="flex items-start gap-3.5 px-5 py-3.5">
-                  <span className="mt-0.5">
-                    <StateIcon state={c.state} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[15px] font-medium">{c.label}</p>
-                    <p className={cx("mt-0.5 text-[13px] text-pretty break-words", c.state === "fail" ? "text-danger" : "text-muted")}>{c.detail}</p>
-                  </div>
-                </li>
-              ))}
+          <div className="overflow-hidden rounded-[20px] bg-surface shadow-[var(--shadow-sm)] ring-1 ring-line">
+            <div className="px-5 pt-4 pb-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-[15px] font-semibold">
+                  {passed} of {checks.length} ready
+                </h2>
+                <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => setEnv(environmentChecks())}>
+                  Check again
+                </button>
+              </div>
+              <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-surface-3">
+                <div
+                  className={cx("h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)]", failed ? "bg-danger" : passed === checks.length ? "bg-ok" : "bg-accent")}
+                  style={{ width: `${(passed / checks.length) * 100}%` }}
+                />
+              </div>
+            </div>
+            <ul className="divide-y divide-line border-t border-line">
+              {checks.map((c) => {
+                const isCalibration = c === calibrationCheck;
+                return (
+                  <li key={c.label} className="flex items-start gap-3 px-5 py-3">
+                    <span className="mt-px">
+                      <StateIcon state={c.state} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[14px] font-medium">{c.label}</p>
+                      <p className={cx("mt-0.5 text-[13px] text-pretty break-words", c.state === "fail" ? "text-danger" : "text-muted")}>{c.detail}</p>
+                    </div>
+                    {isCalibration && (
+                      <Button
+                        size="sm"
+                        variant={calibration.state === "pass" ? "secondary" : "primary"}
+                        className="shrink-0"
+                        onClick={() => void runCalibration()}
+                        disabled={!canCalibrate}
+                      >
+                        {calibration.state === "running" && <Spinner />}
+                        {calibration.state === "pass" ? "Redo" : calibration.state === "fail" ? "Try again" : "Calibrate"}
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
-          </Card>
-
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setEnv(environmentChecks())}>
-              Check again
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => void runCalibration()}
-              disabled={!acquired || !landmarker || !!virtual || calibration.state === "running"}
-            >
-              {calibration.state === "running" && <Spinner />}
-              {calibration.state === "pass" ? "Recalibrate" : "Calibrate"}
-            </Button>
           </div>
 
-          <Card className="p-5">
+          <div className="rounded-[20px] bg-surface p-5 shadow-[var(--shadow-sm)] ring-1 ring-line">
             <div className="flex gap-3">
-              <WarningIcon size={20} className="mt-0.5 shrink-0 text-danger" />
-              <p className="text-[14px] text-pretty">
-                The exam opens in full screen. <strong className="font-semibold">Leaving full screen submits it immediately</strong>
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger">
+                <ExpandIcon size={16} />
+              </span>
+              <p className="text-[14px] leading-relaxed text-pretty">
+                The exam opens in full screen and the timer starts.{" "}
+                <strong className="font-semibold">Leaving full screen submits it immediately</strong>
                 {exam.strictFocus ? ", and so does switching to another tab or app." : "."}
               </p>
             </div>
             <Button size="lg" className="mt-4 w-full" onClick={() => void start()} disabled={!ready || starting}>
-              {starting ? <Spinner /> : <ExpandIcon size={18} />} Start exam in full screen
+              {starting ? <Spinner /> : <ExpandIcon size={18} />} {starting ? "Opening exam…" : "Start exam"}
             </Button>
+            {!ready && !starting && <p className="mt-2.5 text-center text-[12px] text-muted">Finish every check above to start.</p>}
             {startError && <Notice className="mt-3">{startError}</Notice>}
-          </Card>
+          </div>
         </section>
       </div>
     </main>

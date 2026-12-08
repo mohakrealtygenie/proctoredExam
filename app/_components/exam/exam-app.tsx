@@ -31,7 +31,7 @@ type Phase =
   | { name: "intro"; exam: StudentExam }
   | { name: "checks"; exam: StudentExam }
   | { name: "exam"; exam: StudentExam; boot: SessionBootstrap; engine: ProctorEngine; ready: ReadyMedia }
-  | { name: "finished"; exam: StudentExam; status: EngineStatus; reason: EndReason | null };
+  | { name: "finished"; exam: StudentExam; status: EngineStatus; reason: EndReason | null; endedAt: number };
 
 export default function ExamApp({ code }: { code: string }) {
   const { user } = useSessionUser();
@@ -48,6 +48,11 @@ export default function ExamApp({ code }: { code: string }) {
     };
   }, [user, code]);
 
+  // Each step starts at the top of the page, not wherever the last one was scrolled to.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [phase.name]);
+
   async function startExam(exam: StudentExam, ready: ReadyMedia): Promise<void> {
     let boot: SessionBootstrap;
     try {
@@ -56,6 +61,9 @@ export default function ExamApp({ code }: { code: string }) {
         json: { action: "start", examCode: exam.code, client: collectClientInfo(ready.media) },
       });
     } catch (e) {
+      if (e instanceof ApiError && e.code === "no_access") {
+        setPhase({ name: "intro", exam: { ...exam, availability: "no_access", attemptsAllowed: 0 } });
+      }
       if (e instanceof ApiError && e.code === "no_attempts") {
         setPhase({ name: "intro", exam: { ...exam, availability: "no_attempts", attemptsUsed: exam.attemptsAllowed } });
       }
@@ -74,7 +82,7 @@ export default function ExamApp({ code }: { code: string }) {
     document.documentElement.classList.remove("exam-locked");
     releaseKeyboardLock();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    setPhase({ name: "finished", exam: phase.exam, status, reason });
+    setPhase({ name: "finished", exam: phase.exam, status, reason, endedAt: Date.now() });
   }
 
   switch (phase.name) {
@@ -118,7 +126,7 @@ export default function ExamApp({ code }: { code: string }) {
       return (
         <>
           <AppHeader user={user} />
-          <Finished exam={phase.exam} status={phase.status} reason={phase.reason} />
+          <Finished exam={phase.exam} status={phase.status} reason={phase.reason} endedAt={phase.endedAt} />
         </>
       );
   }

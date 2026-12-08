@@ -30,3 +30,8 @@ END $$;
 GRANT USAGE ON SCHEMA public TO exam_app;
 GRANT SELECT (id, email, first_name, last_name, password, role, is_active, deleted_at, email_verified_at)
   ON public.users TO exam_app;
+
+-- Read-only access to LMS courses and enrollments, so admins can give exam
+-- access by course or batch and only ever see enrolled students.
+GRANT SELECT (id, title, status, deleted_at, batch_group_id, batch_number) ON public.courses TO exam_app;
+GRANT SELECT (user_id, course_id, status, expires_at) ON public.enrollments TO exam_app;

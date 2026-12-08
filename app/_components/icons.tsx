@@ -143,15 +143,66 @@ export const SparkIcon = (p: IconProps) => (
   </Icon>
 );
 
-/** App mark: a rounded square with a check, in the accent colour. */
+export const MoreIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const MinusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 12h14" />
+  </Icon>
+);
+
+export const MailIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <path d="M4 7l8 6 8-6" />
+  </Icon>
+);
+
+/** The LMS (Vipin Garg) mark: a navy disc, shared with the learning portal. */
 export function AppMark({ size = 28 }: { size?: number }) {
   return (
-    <span
+    // eslint-disable-next-line @next/next/no-img-element -- a tiny static mark; next/image adds nothing here
+    <img
+      src="/brand/vipin-garg-mark.png"
+      alt=""
       aria-hidden
-      className="inline-flex shrink-0 items-center justify-center rounded-[28%] bg-accent text-white shadow-[var(--shadow-sm)]"
+      width={size}
+      height={size}
+      className="shrink-0 rounded-full shadow-[0_1px_2px_rgba(16,34,92,0.25)]"
       style={{ width: size, height: size }}
-    >
-      <CheckIcon size={size * 0.62} strokeWidth={2.4} />
+    />
+  );
+}
+
+/** Logo, name and a "Proctored Exams" tag, so it's clear which part of the LMS this is. */
+export function BrandLockup({ size = 32, tag = "Proctored Exams", className }: { size?: number; tag?: string; className?: string }) {
+  return (
+    <span className={["flex min-w-0 items-center gap-2.5", className].filter(Boolean).join(" ")} aria-label={`Vipin Garg ${tag}`}>
+      <AppMark size={size} />
+      <span className="flex min-w-0 flex-col items-start gap-1 leading-none">
+        <span className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">Vipin Garg</span>
+        <span className="text-eyebrow rounded-full bg-[#10225c]/[0.08] px-1.5 py-[3px] text-[9.5px] whitespace-nowrap text-[#10225c]">{tag}</span>
+      </span>
     </span>
   );
 }
+
+export const MonitorIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="4.5" width="18" height="12" rx="2" />
+    <path d="M9 20.5h6M12 16.5v4" />
+  </Icon>
+);
+
+export const LockIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
+    <path d="M8.5 10.5V7.5a3.5 3.5 0 017 0v3" />
+  </Icon>
+);

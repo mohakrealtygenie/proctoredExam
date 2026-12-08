@@ -16,7 +16,7 @@ export function CameraPreview({ stream, className, children }: { stream: MediaSt
     [stream],
   );
   return (
-    <div className={cx("relative overflow-hidden rounded-xl bg-black", className)}>
+    <div className={cx("relative overflow-hidden bg-black", className ?? "rounded-xl")}>
       <video ref={attach} muted playsInline autoPlay data-proctor-owned className="block aspect-[4/3] w-full -scale-x-100 object-cover" />
       {children}
     </div>

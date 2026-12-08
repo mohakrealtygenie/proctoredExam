@@ -6,8 +6,8 @@ import { formatCountdown } from "@/lib/format";
 import type { EngineStatus, ProctorEngine } from "@/lib/proctor/client/engine";
 import type { EndReason, ExamQuestionPublic, SessionBootstrap } from "@/lib/proctor/protocol";
 
-import { CheckIcon, ChevronLeft, ChevronRight, ClockIcon, FlagIcon, GridIcon, WarningIcon } from "../icons";
-import { Button, Card, Dot, Notice, Sheet, Spinner, cx, type Tone } from "../ui";
+import { AppMark, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, FlagIcon, GridIcon, WarningIcon } from "../icons";
+import { Button, Dot, Notice, Sheet, Spinner, cx, type Tone } from "../ui";
 import { CameraPreview } from "./camera-preview";
 
 const LETTERS = "ABCDEFGH";
@@ -210,10 +210,10 @@ export function ExamRoom({
 
   const navigator = (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-[13px] font-medium">Questions</p>
+      <div className="mb-3 flex items-baseline justify-between">
+        <p className="text-[14px] font-semibold">Questions</p>
         <p className="text-[12px] text-muted tabular-nums">
-          {answeredCount}/{questions.length} answered
+          {answeredCount} of {questions.length} answered
         </p>
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(36px,1fr))] gap-1.5">
@@ -231,8 +231,8 @@ export function ExamRoom({
               aria-label={`Question ${i + 1}${isAnswered ? ", answered" : ""}${marked.has(q.id) ? ", marked for review" : ""}`}
               aria-current={isCurrent ? "step" : undefined}
               className={cx(
-                "pressable focus-ring relative h-9 rounded-[10px] text-[13px] font-medium tabular-nums",
-                isAnswered ? "bg-accent text-white" : "bg-surface-2 text-foreground hover:bg-surface-3",
+                "pressable focus-ring relative h-9 rounded-[10px] text-[13px] font-medium tabular-nums transition-colors",
+                isAnswered ? "bg-accent text-white hover:bg-accent-hover" : "bg-surface-2 text-foreground hover:bg-surface-3",
                 isCurrent && "ring-2 ring-foreground ring-offset-2 ring-offset-surface",
               )}
             >
@@ -242,7 +242,7 @@ export function ExamRoom({
           );
         })}
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted">
+      <div className="mt-3.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="size-2.5 rounded-[3px] bg-accent" /> Answered
         </span>
@@ -250,38 +250,50 @@ export function ExamRoom({
           <span className="size-2.5 rounded-[3px] bg-surface-3" /> Not answered
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="size-2.5 rounded-full bg-[#ff9f0a]" /> Marked
+          <span className="size-2.5 rounded-full bg-[#ff9f0a]" /> For review
         </span>
       </div>
     </div>
   );
 
+  const monitors = [
+    { label: "Camera", ok: state.cameraLive, problem: "Camera off" },
+    { label: "Mic", ok: state.micLive, problem: "Mic off" },
+    { label: "Face", ok: faceOk, problem: state.faceCount === 0 ? "Face not visible" : `${state.faceCount} people` },
+  ];
+
   return (
     <div data-proctor-root className="flex min-h-dvh flex-col bg-background">
       <header className="material sticky top-0 z-20 border-b border-line">
-        <div className="mx-auto flex h-14 w-full max-w-[1280px] items-center gap-3 px-4 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-semibold tracking-[-0.015em]">{boot.exam.title}</p>
-            <p className="flex items-center gap-1.5 truncate text-[12px] text-muted" aria-live="polite">
-              <Dot tone={saveState.tone} />
-              {saveState.label}
-            </p>
+        <div className="mx-auto flex h-16 w-full max-w-[1280px] items-center gap-2 px-4 sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="hidden sm:block">
+              <AppMark size={30} />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-semibold tracking-[-0.015em]">{boot.exam.title}</p>
+              <p className="flex items-center gap-1.5 text-[12px] text-muted" aria-live="polite">
+                <Dot tone={saveState.tone} />
+                <span className="truncate">{saveState.label}</span>
+              </p>
+            </div>
           </div>
           <div
             className={cx(
-              "flex h-9 items-center gap-1.5 rounded-full px-3.5 font-mono text-[15px] font-semibold tabular-nums transition-colors",
+              "flex h-10 shrink-0 items-center gap-2 rounded-full px-3 transition-colors sm:px-4",
               timeTone === "danger" && "bg-danger text-white",
               timeTone === "warn" && "bg-warn-soft text-warn",
               timeTone === "neutral" && "bg-surface-3/70",
             )}
             role="timer"
-            aria-label="Time remaining"
+            aria-label={`Time left ${formatCountdown(remaining)}`}
           >
-            <ClockIcon size={16} />
-            {formatCountdown(remaining)}
+            <ClockIcon size={16} className={cx("hidden sm:block", timeTone === "neutral" && "text-muted")} />
+            <span className="hidden text-[12px] font-medium opacity-75 md:inline">Time left</span>
+            <span className="font-mono text-[16px] font-semibold tabular-nums">{formatCountdown(remaining)}</span>
           </div>
           <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setShowNav((v) => !v)} aria-expanded={showNav}>
-            <GridIcon size={15} /> {index + 1}/{questions.length}
+            <GridIcon size={15} className="hidden sm:block" /> {index + 1}/{questions.length}
           </Button>
           <Button size="sm" onClick={() => setConfirming(true)} disabled={submitting}>
             Submit
@@ -297,7 +309,7 @@ export function ExamRoom({
 
       {state.warnings.length > 0 && (
         <div role="alert" className="border-b border-danger/15 bg-danger-soft">
-          <div className="mx-auto flex max-w-[1280px] items-center gap-2 px-4 py-2 text-[14px] font-medium text-danger sm:px-6">
+          <div className="mx-auto flex max-w-[1280px] items-center gap-2 px-4 py-2.5 text-[14px] font-medium text-danger sm:px-6">
             <WarningIcon size={17} className="shrink-0" />
             {state.warnings.map((w) => w.message).join("  ·  ")}
           </div>
@@ -310,24 +322,25 @@ export function ExamRoom({
         </div>
       )}
 
-      <div className="mx-auto grid w-full max-w-[1280px] flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[1fr_300px] lg:py-8">
+      <div className="mx-auto grid w-full max-w-[1280px] flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_296px] lg:gap-8 lg:py-10">
         <main className="relative min-w-0">
           <Watermark text={watermark} />
           {question && (
-            <div key={question.id} className="animate-enter relative">
-              <div className="mb-4 flex items-center gap-2 text-[13px] text-muted">
-                <span className="font-medium text-foreground tabular-nums">
-                  Question {index + 1} of {questions.length}
-                </span>
-                {question.section && (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span>{question.section}</span>
-                  </>
+            <div key={question.id} className="animate-fade relative mx-auto max-w-[760px]">
+              <div className="mb-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <p className="text-[15px] font-semibold tabular-nums">
+                  Question {index + 1}
+                  <span className="font-normal text-muted"> of {questions.length}</span>
+                </p>
+                {question.section && <span className="text-[13px] text-muted">· {question.section}</span>}
+                {marked.has(question.id) && (
+                  <span className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-warn">
+                    <FlagIcon size={13} /> For review
+                  </span>
                 )}
               </div>
 
-              <Card className="p-6 sm:p-8">
+              <div className="rounded-[20px] bg-surface p-6 shadow-[var(--shadow-sm)] ring-1 ring-line sm:p-8">
                 <Prompt text={question.prompt} />
                 <div className="mt-7 grid gap-2.5" role="radiogroup" aria-label="Options">
                   {question.options.map((option, i) => {
@@ -340,14 +353,14 @@ export function ExamRoom({
                         aria-checked={selected}
                         onClick={() => choose(question, option.key)}
                         className={cx(
-                          "pressable focus-ring group flex w-full items-start gap-3.5 rounded-[14px] border px-4 py-3.5 text-left",
-                          selected ? "border-accent bg-accent-soft" : "border-line-strong bg-surface hover:border-subtle hover:bg-surface-2/60",
+                          "pressable focus-ring group flex w-full items-start gap-3.5 rounded-[14px] px-4 py-3.5 text-left ring-1 transition-[background-color,box-shadow]",
+                          selected ? "bg-accent-soft ring-2 ring-accent" : "bg-surface ring-line-strong hover:bg-surface-2/70 hover:ring-subtle",
                         )}
                       >
                         <span
                           className={cx(
                             "mt-px flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold transition-colors",
-                            selected ? "bg-accent text-white" : "bg-surface-2 text-muted group-hover:bg-surface-3",
+                            selected ? "bg-accent text-white" : "bg-surface-2 text-muted ring-1 ring-line group-hover:bg-surface-3",
                           )}
                         >
                           {selected ? <CheckIcon size={15} strokeWidth={2.6} /> : LETTERS[i]}
@@ -357,13 +370,14 @@ export function ExamRoom({
                     );
                   })}
                 </div>
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
                   <button
                     type="button"
                     onClick={() => toggleMark(question)}
+                    aria-pressed={marked.has(question.id)}
                     className={cx(
                       "pressable focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium",
-                      marked.has(question.id) ? "bg-[#fff4e5] text-warn" : "text-muted hover:bg-surface-2",
+                      marked.has(question.id) ? "bg-warn-soft text-warn" : "text-muted hover:bg-surface-2",
                     )}
                   >
                     <FlagIcon size={15} /> {marked.has(question.id) ? "Marked for review" : "Mark for review"}
@@ -372,19 +386,22 @@ export function ExamRoom({
                     <button
                       type="button"
                       onClick={() => choose(question, null)}
-                      className="focus-ring rounded-full px-3 py-1 text-[13px] text-muted hover:text-foreground"
+                      className="focus-ring rounded-full px-3 py-1 text-[13px] text-muted hover:bg-surface-2 hover:text-foreground"
                     >
                       Clear answer
                     </button>
                   )}
                 </div>
-              </Card>
+              </div>
 
               <div className="mt-5 flex items-center justify-between gap-3">
                 <Button variant="secondary" onClick={() => go(index - 1)} disabled={index === 0}>
                   <ChevronLeft size={17} /> Previous
                 </Button>
-                <p className="hidden text-[12px] text-subtle sm:block">Press A–{LETTERS[(question.options.length || 1) - 1]} to answer, ← → to move</p>
+                <p className="hidden text-[12px] text-subtle md:block">
+                  Keys <kbd className="font-sans font-medium text-muted">A–{LETTERS[(question.options.length || 1) - 1]}</kbd> to answer,{" "}
+                  <kbd className="font-sans font-medium text-muted">← →</kbd> to move
+                </p>
                 {index < questions.length - 1 ? (
                   <Button onClick={() => go(index + 1)}>
                     Next <ChevronRight size={17} />
@@ -397,31 +414,27 @@ export function ExamRoom({
           )}
         </main>
 
-        <aside className="hidden space-y-4 lg:sticky lg:top-[84px] lg:block lg:self-start">
+        <aside className="hidden space-y-4 lg:sticky lg:top-[92px] lg:block lg:self-start">
           <CameraPreview stream={stream} className="rounded-[18px] shadow-[var(--shadow-md)]">
             <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
               <span className="size-1.5 rounded-full bg-[#ff3b30]" /> Proctored
             </span>
-          </CameraPreview>
-          <Card className="divide-y divide-line">
-            {[
-              { label: "Camera", ok: state.cameraLive, value: state.cameraLive ? "On" : "Off" },
-              { label: "Microphone", ok: state.micLive, value: state.micLive ? "On" : "Off" },
-              {
-                label: "Face",
-                ok: faceOk,
-                value: faceOk ? "Visible" : state.faceCount === 0 ? "Not visible" : `${state.faceCount} people`,
-              },
-            ].map((row) => (
-              <div key={row.label} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
-                <span className="text-muted">{row.label}</span>
-                <span className={cx("flex items-center gap-2 font-medium", !row.ok && "text-danger")}>
-                  <Dot tone={row.ok ? "ok" : "danger"} /> {row.value}
+            <div className="absolute inset-x-2.5 bottom-2.5 flex flex-wrap gap-1.5" aria-live="polite">
+              {monitors.map((m) => (
+                <span
+                  key={m.label}
+                  className={cx(
+                    "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium text-white backdrop-blur",
+                    m.ok ? "bg-black/45" : "bg-[#d70015]/90",
+                  )}
+                >
+                  <span className={cx("size-1.5 rounded-full", m.ok ? "bg-[#34c759]" : "bg-white")} />
+                  {m.ok ? m.label : m.problem}
                 </span>
-              </div>
-            ))}
-          </Card>
-          <Card className="p-4">{navigator}</Card>
+              ))}
+            </div>
+          </CameraPreview>
+          <div className="rounded-[18px] bg-surface p-4 shadow-[var(--shadow-sm)] ring-1 ring-line">{navigator}</div>
         </aside>
       </div>
 
@@ -441,10 +454,20 @@ export function ExamRoom({
           </>
         }
       >
-        <p>
-          You&apos;ve answered <strong className="font-semibold text-foreground">{answeredCount}</strong> of {questions.length} questions.
-          {unanswered > 0 && ` ${unanswered} unanswered.`}
-          {marked.size > 0 && ` ${marked.size} marked for review.`} You can&apos;t change answers after submitting.
+        <div className="grid grid-cols-3 gap-px overflow-hidden rounded-[14px] bg-line ring-1 ring-line">
+          {[
+            { label: "Answered", value: answeredCount, tone: "text-foreground" },
+            { label: "Unanswered", value: unanswered, tone: unanswered > 0 ? "text-danger" : "text-foreground" },
+            { label: "For review", value: marked.size, tone: marked.size > 0 ? "text-warn" : "text-foreground" },
+          ].map((f) => (
+            <div key={f.label} className="bg-surface px-3 py-3 text-center">
+              <p className={cx("text-[22px] font-semibold tracking-[-0.02em] tabular-nums", f.tone)}>{f.value}</p>
+              <p className="text-[12px] text-muted">{f.label}</p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4">
+          {unanswered > 0 ? "Unanswered questions score zero. " : ""}You can&apos;t change your answers after you submit, and this uses your attempt.
         </p>
         {submitError && <Notice className="mt-4">{submitError}</Notice>}
       </Sheet>

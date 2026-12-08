@@ -42,6 +42,14 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // Let the dev server be reached through an ngrok tunnel (HMR, dev assets). Dev-only; ignored in production.
+  allowedDevOrigins: ["*.ngrok-free.dev", "*.ngrok-free.app"],
+  experimental: {
+    // Server Actions check the Origin header; accept requests that arrive via the tunnel.
+    serverActions: {
+      allowedOrigins: ["*.ngrok-free.dev", "*.ngrok-free.app"],
+    },
+  },
   // pdf.js (via unpdf) is large and Node-specific; load it with require instead of bundling.
   serverExternalPackages: ["unpdf"],
   turbopack: {

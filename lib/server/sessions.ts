@@ -354,7 +354,10 @@ export async function startSession(
   return { ...result.ok, cookie: sessionCookieValue(result.ok.bootstrap.sessionId) };
 
   async function createAttempt(db: pg.PoolClient, exam: ExamRow, now: number): Promise<{ bootstrap: SessionBootstrap; endsAt: number }> {
-    const { used, allowed } = await attemptCounts(exam.id, user.id, db);
+    const { used, allowed, hasAccess } = await attemptCounts(exam.id, user.id, db);
+    if (!hasAccess) {
+      throw new HttpError(403, "no_access", "You have not been given access to this exam. Contact your administrator.");
+    }
     if (used >= allowed) {
       throw new HttpError(403, "no_attempts", "You have no attempts left for this exam. Contact your administrator if you need another attempt.");
     }

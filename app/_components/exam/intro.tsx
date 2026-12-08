@@ -6,112 +6,149 @@ import { useState, type ReactNode } from "react";
 import { formatDateTime } from "@/lib/format";
 import type { StudentExam } from "@/lib/exam-types";
 
-import { CameraIcon, CheckIcon, ClockIcon, ExpandIcon, FlagIcon, ShieldIcon, WarningIcon } from "../icons";
+import { CameraIcon, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, ExpandIcon, FlagIcon, LockIcon, WarningIcon } from "../icons";
 import { attemptsLeft, availabilityBadge } from "../student/student-home";
-import { Badge, Button, Card, Notice, cx } from "../ui";
+import { Button, Dot, Notice, cx } from "../ui";
+import { ExamSteps } from "./steps";
 
-function Rule({ icon, title, children, tone = "accent" }: { icon: ReactNode; title: string; children: ReactNode; tone?: "accent" | "danger" }) {
+function Rule({ icon, title, children, critical }: { icon: ReactNode; title: string; children: ReactNode; critical?: boolean }) {
   return (
-    <li className="flex gap-4 px-5 py-4">
-      <span
-        className={cx(
-          "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-[10px]",
-          tone === "danger" ? "bg-danger-soft text-danger" : "bg-accent-soft text-accent",
-        )}
-      >
+    <li className="flex gap-3.5 px-5 py-3.5">
+      <span aria-hidden className={cx("mt-[3px] shrink-0", critical ? "text-danger" : "text-subtle")}>
         {icon}
       </span>
       <div className="min-w-0">
-        <p className="text-[15px] font-medium">{title}</p>
-        <p className="mt-0.5 text-[14px] text-muted text-pretty">{children}</p>
+        <p className={cx("text-[14px] font-semibold", critical && "text-danger")}>{title}</p>
+        <p className="mt-0.5 text-[13px] leading-[1.5] text-muted text-pretty">{children}</p>
       </div>
     </li>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[12px] text-muted">{label}</dt>
+      <dd className="mt-0.5 text-[17px] font-semibold tracking-[-0.015em] tabular-nums">{value}</dd>
+    </div>
   );
 }
 
 export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () => void }) {
   const [consent, setConsent] = useState(false);
   const left = attemptsLeft(exam);
-  const badge = availabilityBadge(exam);
-  const canStart = exam.availability === "available";
+  const status = availabilityBadge(exam);
+  const canStart = exam.availability === "available" || exam.availability === "in_progress";
 
-  let blocked: string | null = null;
+  let blocked: { title: string; body: string } | null = null;
   if (exam.availability === "no_attempts") {
-    blocked = "You have used all your attempts for this exam. Your administrator will share results. Contact them if you need another attempt.";
+    blocked = { title: "You've submitted this exam", body: "All your attempts are used. Your instructor will share results. Ask them if you need another attempt." };
+  } else if (exam.availability === "no_access") {
+    blocked = { title: "You don't have access yet", body: "Your instructor needs to give you access before you can take this exam." };
   } else if (exam.availability === "upcoming") {
-    blocked = exam.opensAt ? `This exam opens ${formatDateTime(exam.opensAt)}.` : "This exam has not opened yet.";
+    blocked = { title: "Not open yet", body: exam.opensAt ? `This exam opens ${formatDateTime(exam.opensAt)}. Come back then.` : "This exam hasn't opened yet." };
   } else if (exam.availability === "closed") {
-    blocked = "This exam is closed.";
-  } else if (exam.availability === "in_progress") {
-    blocked = null;
+    blocked = { title: "This exam is closed", body: "It can no longer be taken. Contact your instructor if you think this is a mistake." };
   }
 
+  const rules: { icon: ReactNode; title: string; body: string; critical?: boolean }[] = [
+    {
+      icon: <ExpandIcon size={17} />,
+      title: "Stay in full screen",
+      body: "Leaving full screen submits your exam straight away and uses this attempt.",
+      critical: true,
+    },
+    ...(exam.strictFocus
+      ? [
+          {
+            icon: <WarningIcon size={17} />,
+            title: "Don't switch windows",
+            body: "Switching tabs or apps, reloading, or locking your screen also submits it.",
+            critical: true,
+          },
+        ]
+      : []),
+    {
+      icon: <CameraIcon size={17} />,
+      title: "Camera and microphone stay on",
+      body: "Keep your face in view and work alone. Nothing is recorded.",
+    },
+    { icon: <ClockIcon size={17} />, title: `${exam.durationMinutes} minutes, timed`, body: "Starts when the exam opens. At zero, your answers are submitted." },
+    { icon: <CheckIcon size={17} />, title: "Answers save as you go", body: "Change them any time before you submit. Blank answers score zero." },
+    { icon: <FlagIcon size={17} />, title: "Results come later", body: "No score at the end. Your instructor releases results." },
+  ];
+
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-10 pb-16 sm:px-6">
-      <Link href="/" className="focus-ring rounded text-[14px] text-accent hover:underline">
-        ‹ All exams
-      </Link>
-      <div className="mt-6 grid gap-8 lg:grid-cols-[1.15fr_1fr]">
-        <section className="animate-enter">
-          <Badge tone={badge.tone}>{badge.label}</Badge>
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/" className="focus-ring -ml-1 inline-flex items-center gap-0.5 rounded-full py-1 pr-2 pl-1 text-[14px] text-accent hover:bg-accent-soft">
+          <ChevronLeft size={16} /> All exams
+        </Link>
+        {canStart && <ExamSteps current={1} />}
+      </div>
+
+      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:grid-rows-[auto_1fr] lg:gap-x-12 lg:gap-y-8">
+        {/* Summary: top left */}
+        <section className="animate-enter lg:col-start-1 lg:row-start-1">
+          <p className={cx("flex items-center gap-2 text-[13px] font-medium", status.tone === "accent" ? "text-accent" : status.tone === "warn" ? "text-warn" : "text-muted")}>
+            <Dot tone={status.tone} /> {status.label}
+          </p>
           <h1 className="text-display mt-3 text-balance">{exam.title}</h1>
           {exam.subtitle && <p className="mt-2 text-[17px] text-muted text-pretty">{exam.subtitle}</p>}
-          <dl className="mt-6 grid grid-cols-3 gap-3">
-            {[
-              ["Duration", `${exam.durationMinutes} min`],
-              ["Questions", String(exam.questionCount)],
-              ["Attempts left", `${left} of ${exam.attemptsAllowed}`],
-            ].map(([k, v]) => (
-              <Card key={k} className="px-4 py-3">
-                <dt className="text-[12px] text-muted">{k}</dt>
-                <dd className="mt-0.5 text-[20px] font-semibold tracking-[-0.02em] tabular-nums">{v}</dd>
-              </Card>
-            ))}
+
+          <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3">
+            <Fact label="Duration" value={`${exam.durationMinutes} min`} />
+            <Fact label="Questions" value={exam.questionCount} />
+            <Fact label="Attempts left" value={exam.availability === "no_access" ? "—" : `${left} of ${exam.attemptsAllowed}`} />
+            {exam.closesAt && canStart && <Fact label="Closes" value={formatDateTime(exam.closesAt)} />}
           </dl>
+
           {(exam.description || exam.instructions) && (
-            <div className="mt-6 space-y-3 text-[15px] leading-relaxed text-muted text-pretty">
-              {exam.description && <p>{exam.description}</p>}
-              {exam.instructions && <p className="whitespace-pre-line">{exam.instructions}</p>}
+            <div className="mt-7 border-t border-line pt-6">
+              <h2 className="text-[13px] font-medium text-muted">From your instructor</h2>
+              <div className="mt-1.5 space-y-3 text-[15px] leading-relaxed text-pretty">
+                {exam.description && <p>{exam.description}</p>}
+                {exam.instructions && <p className="whitespace-pre-line text-muted">{exam.instructions}</p>}
+              </div>
             </div>
           )}
         </section>
 
-        <section className="animate-enter space-y-4" style={{ animationDelay: "60ms" }}>
-          <Card>
-            <p className="text-eyebrow px-5 pt-4 text-muted">Before you begin</p>
-            <ul className="divide-y divide-line">
-              <Rule icon={<ExpandIcon size={18} />} title="Full screen, the whole time" tone="danger">
-                The exam opens in full screen. <strong className="font-medium text-foreground">Leaving full screen submits your exam immediately</strong>{" "}
-                and uses up this attempt.
+        {/* Rules: right column, spanning both rows */}
+        <section
+          className="animate-enter self-start overflow-hidden rounded-[18px] bg-surface shadow-[var(--shadow-sm)] ring-1 ring-line lg:col-start-2 lg:row-span-2 lg:row-start-1"
+          style={{ animationDelay: "40ms" }}
+          aria-labelledby="rules-title"
+        >
+          <h2 id="rules-title" className="border-b border-line px-5 py-3.5 text-[15px] font-semibold">
+            Exam rules
+          </h2>
+          <ul className="divide-y divide-line">
+            {rules.map((r) => (
+              <Rule key={r.title} icon={r.icon} title={r.title} critical={r.critical}>
+                {r.body}
               </Rule>
-              {exam.strictFocus && (
-                <Rule icon={<WarningIcon size={18} />} title="Stay on this window" tone="danger">
-                  Switching to another tab or app, closing or reloading the page, or locking your screen also submits the exam.
-                </Rule>
-              )}
-              <Rule icon={<CameraIcon size={18} />} title="Camera and microphone on">
-                Face position and voice activity are analysed on your device. Video and audio are not recorded; only timestamped events are
-                stored for review.
-              </Rule>
-              <Rule icon={<CheckIcon size={18} />} title="Answers save as you go">
-                Every answer is saved the moment you choose it. Unanswered questions score zero.
-              </Rule>
-              <Rule icon={<FlagIcon size={18} />} title="Results come later">
-                You won&apos;t see a score when you finish. Your administrator will release results.
-              </Rule>
-              <Rule icon={<ClockIcon size={18} />} title="Timed">
-                The timer starts when the exam opens and the exam submits itself when time is up.
-              </Rule>
-            </ul>
-          </Card>
+            ))}
+          </ul>
+        </section>
 
+        {/* Action: under the summary on desktop, after the rules on phones */}
+        <section className="animate-enter self-start lg:col-start-1 lg:row-start-2" style={{ animationDelay: "80ms" }}>
           {blocked ? (
-            <Notice tone="neutral">{blocked}</Notice>
+            <div className="flex gap-3 rounded-[18px] bg-surface p-5 ring-1 ring-line">
+              <span className="mt-0.5 shrink-0 text-muted">
+                <LockIcon size={18} />
+              </span>
+              <div>
+                <p className="text-[15px] font-medium">{blocked.title}</p>
+                <p className="mt-0.5 text-[14px] text-muted text-pretty">{blocked.body}</p>
+              </div>
+            </div>
           ) : (
-            <Card className="p-5">
+            <div className="rounded-[18px] bg-surface p-5 shadow-[var(--shadow-md)] ring-1 ring-line sm:p-6">
               {exam.availability === "in_progress" && (
                 <Notice tone="warn" className="mb-4">
-                  This exam is open in another window. Starting here will submit that attempt.
+                  This exam is open in another window. Continuing here submits that attempt.
                 </Notice>
               )}
               <label className="flex cursor-pointer items-start gap-3">
@@ -121,15 +158,17 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
                   checked={consent}
                   onChange={(e) => setConsent(e.target.checked)}
                 />
-                <span className="text-[14px] text-pretty">
-                  I agree to camera, microphone and browser monitoring for the length of this exam, and I understand that leaving full screen
-                  submits my exam.
+                <span className="text-[14px] leading-relaxed text-pretty">
+                  I&apos;ve read the exam rules and agree to camera, microphone and browser monitoring while I take this exam.
                 </span>
               </label>
-              <Button size="lg" className="mt-5 w-full" disabled={!consent || (!canStart && exam.availability !== "in_progress")} onClick={onContinue}>
-                <ShieldIcon size={18} /> Continue to system check
-              </Button>
-            </Card>
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <Button size="lg" className="sm:min-w-[260px]" disabled={!consent || !canStart} onClick={onContinue}>
+                  Continue to system check <ChevronRight size={17} />
+                </Button>
+                <p className="text-[12px] text-muted sm:max-w-[200px]">The timer doesn&apos;t start until you open the exam.</p>
+              </div>
+            </div>
           )}
         </section>
       </div>
