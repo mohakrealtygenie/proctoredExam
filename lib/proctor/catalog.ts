@@ -30,6 +30,8 @@ export interface EventSpec {
   category: EventCategory;
   /** Message shown to the candidate while the condition is active. */
   candidateWarning?: string;
+  /** Short notice shown to the candidate for a moment after a one-off blocked action. */
+  candidateNotice?: string;
 }
 
 export const EVENT_CATALOG = {
@@ -62,7 +64,7 @@ export const EVENT_CATALOG = {
   AUTO_SUBMITTED: {
     label: "Submitted automatically",
     description:
-      "The server closed the attempt because the candidate left fullscreen, switched away, closed the page, or stopped reporting. Answers given up to that point were graded.",
+      "The server closed the attempt because the candidate left fullscreen, switched to another tab, app or window, closed the page, or stopped reporting. Answers given up to that point were graded.",
     severity: "info",
     weight: 0,
     source: "server",
@@ -336,7 +338,7 @@ export const EVENT_CATALOG = {
   WINDOW_BLUR: {
     label: "Window lost focus",
     description:
-      "Keyboard focus left the exam window (another app, another monitor, a detached DevTools window, or a system dialog).",
+      "Keyboard focus left the exam window (another app, an overlay such as Spotlight or an AI assistant, another monitor, a detached DevTools window, or a system dialog). The questions were hidden while it lasted. In strict exams, a few seconds away submits the attempt.",
     severity: "medium",
     weight: 6,
     source: "client",
@@ -375,22 +377,65 @@ export const EVENT_CATALOG = {
     weight: 4,
     source: "client",
     category: "browser",
+    candidateNotice: "Copy and paste are disabled during the exam. Flagged for review.",
   },
   CONTEXT_MENU_BLOCKED: {
     label: "Right-click attempt",
-    description: "The context menu was requested and blocked.",
-    severity: "low",
-    weight: 1,
-    source: "client",
-    category: "browser",
-  },
-  SHORTCUT_BLOCKED: {
-    label: "Blocked shortcut",
-    description: "A restricted keyboard shortcut was pressed (devtools, save, print, find, view source, screenshot).",
-    severity: "low",
+    description: "The right mouse button or the context-menu key was pressed and the menu was blocked.",
+    severity: "medium",
     weight: 2,
     source: "client",
     category: "browser",
+    candidateNotice: "Right-click is disabled during the exam. Flagged for review.",
+  },
+  SHORTCUT_BLOCKED: {
+    label: "Blocked shortcut",
+    description:
+      "A restricted browser shortcut was pressed and blocked (reload, save, open, find, view source, new tab or window, address bar, quit).",
+    severity: "medium",
+    weight: 2,
+    source: "client",
+    category: "browser",
+    candidateNotice: "That shortcut is disabled during the exam. Flagged for review.",
+  },
+  DEVTOOLS_SHORTCUT: {
+    label: "DevTools shortcut",
+    description: "A developer tools shortcut was pressed (F12, Ctrl/Cmd+Shift+I, J or C, Cmd+Option+I). It was blocked.",
+    severity: "high",
+    weight: 8,
+    source: "client",
+    category: "browser",
+    candidateNotice: "Developer tools are not allowed. Flagged for review.",
+  },
+  SCREENSHOT_ATTEMPT: {
+    label: "Screenshot attempt",
+    description:
+      "A screenshot or screen-capture key was pressed (Print Screen, Win+Shift+S, Cmd+Shift+3/4/5). Where the browser allows it, the captured image was wiped from the clipboard.",
+    severity: "high",
+    weight: 10,
+    source: "client",
+    category: "browser",
+    candidateNotice: "Screenshots are not allowed. Flagged for review.",
+  },
+  APP_SWITCH_ATTEMPT: {
+    label: "App switch attempt",
+    description:
+      "A key combination that switches, hides or minimises apps was pressed (Alt+Tab, Cmd+Tab, the Windows key, Cmd+H, Cmd+M, Alt+Esc). It was blocked where the browser allows it.",
+    severity: "high",
+    weight: 8,
+    source: "client",
+    category: "browser",
+    candidateNotice: "Switching apps is not allowed. Flagged for review.",
+  },
+  NAVIGATION_BLOCKED: {
+    label: "Back/forward attempt",
+    description:
+      "The candidate tried to leave the exam page with the back or forward button (mouse side buttons, keyboard, trackpad swipe or browser history). It was blocked.",
+    severity: "medium",
+    weight: 3,
+    source: "client",
+    category: "browser",
+    candidateNotice: "Going back is disabled during the exam. Flagged for review.",
   },
   PRINT_ATTEMPT: {
     label: "Print attempt",
@@ -399,6 +444,7 @@ export const EVENT_CATALOG = {
     weight: 5,
     source: "client",
     category: "browser",
+    candidateNotice: "Printing is not allowed. Flagged for review.",
   },
   DEVTOOLS_SUSPECTED: {
     label: "DevTools open",
@@ -426,6 +472,15 @@ export const EVENT_CATALOG = {
   },
 
   // ── Integrity / anti-tamper ──────────────────────────────────────────────
+  VIRTUAL_MACHINE: {
+    label: "Virtual machine",
+    description:
+      "The graphics driver belongs to a virtual machine (VMware, VirtualBox, Parallels, QEMU, Hyper-V). A second operating system can run unmonitored next to the exam.",
+    severity: "critical",
+    weight: 30,
+    source: "client",
+    category: "integrity",
+  },
   AUTOMATION_DETECTED: {
     label: "Browser automation",
     description: "The browser reports it is controlled by automation (WebDriver, Puppeteer, Playwright).",

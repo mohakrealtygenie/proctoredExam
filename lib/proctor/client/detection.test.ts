@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dockedDevtoolsSuspected } from "./heuristics.ts";
+import { classifyRenderer, classifyShortcut, dockedDevtoolsSuspected, type KeyPress } from "./heuristics.ts";
 import { Sustained } from "./sustained.ts";
 
 function recorder(minMs: number, clearMs: number, graceMs: number) {
@@ -51,4 +51,50 @@ test("DevTools docked to the side or bottom is flagged; a full-size viewport is 
   assert.equal(dockedDevtoolsSuspected({ innerWidth: 1180, innerHeight: 1050, screenWidth: 1680, screenHeight: 1050, zoom: 1 }).suspected, true);
   assert.equal(dockedDevtoolsSuspected({ innerWidth: 1680, innerHeight: 700, screenWidth: 1680, screenHeight: 1050, zoom: 1 }).suspected, true);
   assert.equal(dockedDevtoolsSuspected({ innerWidth: 1680, innerHeight: 1050, screenWidth: 1680, screenHeight: 1050, zoom: 1 }).suspected, false);
+});
+
+function press(key: string, code: string, mods: Partial<Pick<KeyPress, "ctrlKey" | "metaKey" | "altKey" | "shiftKey">> = {}): KeyPress {
+  return { key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods };
+}
+
+test("lockdown: screenshots, app switching and devtools are told apart", () => {
+  assert.equal(classifyShortcut(press("PrintScreen", "PrintScreen"), false)?.type, "SCREENSHOT_ATTEMPT");
+  // macOS reports Shift+3 as "#"; the physical key decides.
+  assert.equal(classifyShortcut(press("#", "Digit3", { metaKey: true, shiftKey: true }), true)?.type, "SCREENSHOT_ATTEMPT");
+  assert.equal(classifyShortcut(press("S", "KeyS", { metaKey: true, shiftKey: true }), false)?.type, "SCREENSHOT_ATTEMPT");
+  assert.equal(classifyShortcut(press("Tab", "Tab", { altKey: true }), false)?.type, "APP_SWITCH_ATTEMPT");
+  assert.equal(classifyShortcut(press("v", "KeyV", { metaKey: true }), false)?.reason, "windows-key");
+  assert.equal(classifyShortcut(press("h", "KeyH", { metaKey: true }), true)?.reason, "hide-app");
+  // Option+I types "ˆ" on a Mac.
+  assert.equal(classifyShortcut(press("ˆ", "KeyI", { metaKey: true, altKey: true }), true)?.type, "DEVTOOLS_SHORTCUT");
+  assert.equal(classifyShortcut(press("F12", "F12"), false)?.type, "DEVTOOLS_SHORTCUT");
+});
+
+test("lockdown: browser shortcuts, history and printing are blocked", () => {
+  assert.equal(classifyShortcut(press("w", "KeyW", { ctrlKey: true }), false)?.reason, "new-tab-or-window");
+  assert.equal(classifyShortcut(press("r", "KeyR", { metaKey: true }), true)?.reason, "reload");
+  assert.equal(classifyShortcut(press("ArrowLeft", "ArrowLeft", { altKey: true }), false)?.type, "NAVIGATION_BLOCKED");
+  assert.equal(classifyShortcut(press("[", "BracketLeft", { metaKey: true }), true)?.type, "NAVIGATION_BLOCKED");
+  assert.equal(classifyShortcut(press("p", "KeyP", { ctrlKey: true }), false)?.type, "PRINT_ATTEMPT");
+  assert.equal(classifyShortcut(press("[", "", { metaKey: true }), true)?.type, "NAVIGATION_BLOCKED");
+  // Copy and paste count even with nothing selected; Win+V is the clipboard history app.
+  assert.deepEqual(classifyShortcut(press("c", "KeyC", { ctrlKey: true }), false), { type: "CLIPBOARD_BLOCKED", reason: "copy" });
+  assert.deepEqual(classifyShortcut(press("v", "KeyV", { metaKey: true }), true), { type: "CLIPBOARD_BLOCKED", reason: "paste" });
+  assert.equal(classifyShortcut(press("v", "KeyV", { metaKey: true }), false)?.type, "APP_SWITCH_ATTEMPT");
+});
+
+test("lockdown: answering keys, arrows and Escape pass through", () => {
+  for (const k of [press("a", "KeyA"), press("B", "KeyB", { shiftKey: true }), press("ArrowRight", "ArrowRight"), press("Escape", "Escape"), press("=", "Equal", { ctrlKey: true })]) {
+    assert.equal(classifyShortcut(k, false), null, k.key);
+    assert.equal(classifyShortcut(k, true), null, k.key);
+  }
+});
+
+test("virtual machines are recognised from the graphics driver", () => {
+  assert.deepEqual(classifyRenderer("ANGLE (VMware, Inc., VMware SVGA 3D (Microsoft Corporation - WDDM), Direct3D11)"), { kind: "hypervisor", match: "VMware" });
+  assert.equal(classifyRenderer("Parallels Display Adapter (WDDM)")?.kind, "hypervisor");
+  assert.equal(classifyRenderer("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)")?.kind, "software");
+  assert.equal(classifyRenderer("ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"), null);
+  assert.equal(classifyRenderer("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)"), null);
+  assert.equal(classifyRenderer(null), null);
 });

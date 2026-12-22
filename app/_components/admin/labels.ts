@@ -22,7 +22,7 @@ export const END_REASON: Record<EndReason, string> = {
   submitted: "Submitted by candidate",
   time_up: "Time ran out",
   fullscreen_exit: "Left full screen",
-  tab_hidden: "Switched tab or app",
+  tab_hidden: "Switched tab, app or window",
   page_left: "Closed or reloaded page",
   abandoned: "Connection lost",
   terminated: "Ended by admin",

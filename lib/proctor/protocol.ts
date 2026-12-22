@@ -46,6 +46,8 @@ export const TIMING = {
   abandonAfterMs: 5 * 60_000,
   /** Allowed drift of the client clock offset before CLOCK_TAMPER. */
   clockDriftToleranceMs: 60_000,
+  /** In strict-focus exams, the exam window may lose focus for at most this long before the attempt is submitted. */
+  focusLossSubmitMs: 3_000,
 } as const;
 
 /** Thresholds for client-side detectors. Served by the server so they can be tuned centrally. */
@@ -112,22 +114,10 @@ export interface ClientInfo {
   hardwareConcurrency: number | null;
 }
 
-/** What the exam page read from the Safe Exam Browser JavaScript API (SafeExamBrowser.security). */
-export interface SebProof {
-  /** Page URL the hashes were computed over (no fragment). */
-  url: string;
-  /** SHA-256(url + Config Key), hex. */
-  configKeyHash: string | null;
-  /** SHA-256(url + Browser Exam Key), hex. */
-  browserExamKeyHash: string | null;
-  version: string | null;
-}
-
 export interface StartSessionRequest {
   action: "start";
   examCode: string;
   client: ClientInfo;
-  seb: SebProof | null;
 }
 
 export interface ExamOptionPublic {

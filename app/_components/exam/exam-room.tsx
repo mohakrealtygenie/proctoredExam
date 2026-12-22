@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { formatCountdown } from "@/lib/format";
 import type { EngineStatus, ProctorEngine } from "@/lib/proctor/client/engine";
-import type { EndReason, ExamQuestionPublic, SessionBootstrap } from "@/lib/proctor/protocol";
+import { TIMING, type EndReason, type ExamQuestionPublic, type SessionBootstrap } from "@/lib/proctor/protocol";
 
 import { AppMark, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, FlagIcon, GridIcon, WarningIcon } from "../icons";
 import { Button, Dot, Notice, Sheet, Spinner, cx, type Tone } from "../ui";
@@ -78,6 +78,7 @@ export function ExamRoom({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showNav, setShowNav] = useState(false);
+  const [dismissedNotice, setDismissedNotice] = useState<number | null>(null);
 
   const submittedRef = useRef(false);
   const onFinishedRef = useRef(onFinished);
@@ -135,6 +136,25 @@ export function ExamRoom({
       unsubscribe();
     };
   }, [engine, boot.exam.strictFocus, submit]);
+
+  // Strict exams: the window may lose focus (another app, Spotlight, an AI overlay, a second
+  // screen) for a few seconds at most. Hiding the page entirely submits at once, above.
+  const unfocusedSince = state.env.visible && !state.env.focused ? state.env.awaySince : null;
+  useEffect(() => {
+    if (!boot.exam.strictFocus || unfocusedSince === null) return;
+    const ms = Math.max(0, unfocusedSince + TIMING.focusLossSubmitMs - Date.now());
+    const id = window.setTimeout(() => void submit("tab_hidden"), ms);
+    return () => window.clearTimeout(id);
+  }, [boot.exam.strictFocus, unfocusedSince, submit]);
+
+  // A blocked action (right-click, copy, a shortcut…) shows a short notice.
+  const notice = state.notice;
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(() => setDismissedNotice(notice.id), 4_000);
+    return () => window.clearTimeout(id);
+  }, [notice]);
+  const shownNotice = notice && dismissedNotice !== notice.id ? notice : null;
 
   // Time up (server clock).
   useEffect(() => {
@@ -207,6 +227,9 @@ export function ExamRoom({
   const faceOk = state.faceCount === 1;
   const unanswered = questions.length - answeredCount;
   const watermark = `${boot.user.email} · ${boot.sessionId.slice(0, 8)}`;
+  const away = !state.env.visible || !state.env.focused;
+  const awaySeconds =
+    state.env.awaySince === null ? 0 : Math.max(0, Math.ceil((state.env.awaySince + TIMING.focusLossSubmitMs - (now - clockOffset)) / 1000));
 
   const navigator = (
     <div>
@@ -263,7 +286,7 @@ export function ExamRoom({
   ];
 
   return (
-    <div data-proctor-root className="flex min-h-dvh flex-col bg-background">
+    <div data-proctor-root translate="no" className="notranslate flex min-h-dvh flex-col bg-background">
       <header className="material sticky top-0 z-20 border-b border-line">
         <div className="mx-auto flex h-16 w-full max-w-[1280px] items-center gap-2 px-4 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -436,6 +459,43 @@ export function ExamRoom({
           </CameraPreview>
           <div className="rounded-[18px] bg-surface p-4 shadow-[var(--shadow-sm)] ring-1 ring-line">{navigator}</div>
         </aside>
+      </div>
+
+      {away && (
+        // Covers the questions whenever the exam window is not in front, so an overlay app,
+        // a screenshot tool or a shared screen never sees them.
+        <div role="alertdialog" aria-modal="true" aria-labelledby="away-title" className="fixed inset-0 z-[60] flex items-center justify-center bg-background px-6 text-center">
+          <div className="animate-fade max-w-md">
+            <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-danger-soft text-danger">
+              <WarningIcon size={26} />
+            </span>
+            <h2 id="away-title" className="text-title mt-5">
+              You left the exam window
+            </h2>
+            <p className="mt-2 text-[15px] text-muted text-pretty">
+              {boot.exam.strictFocus ? (
+                <>
+                  Click anywhere to return. Your exam is submitted in{" "}
+                  <strong className="font-semibold text-danger tabular-nums">{awaySeconds} s</strong>.
+                </>
+              ) : (
+                "The questions are hidden until you return. Time away from the exam is flagged for review."
+              )}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div role="status" aria-live="assertive" className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4">
+        {shownNotice && (
+          <p
+            key={shownNotice.id}
+            className="animate-enter flex items-center gap-2 rounded-full bg-[#1d1d1f] px-4 py-2.5 text-[14px] font-medium text-white shadow-[var(--shadow-md)]"
+          >
+            <WarningIcon size={16} className="shrink-0 text-[#ff9f0a]" />
+            {shownNotice.message}
+          </p>
+        )}
       </div>
 
       <Sheet

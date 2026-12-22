@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { fromLocalInput, toLocalInput } from "@/lib/format";
 import type { ExamSettings, QuestionInput } from "@/lib/exam-types";
+import { TIMING } from "@/lib/proctor/protocol";
 
 import { CheckIcon, WarningIcon } from "../icons";
 import { Badge, Card, Field, Input, Segmented, Textarea, Toggle, cx } from "../ui";
@@ -151,7 +152,7 @@ export function ExamSettingsForm({
         <div className="divide-y divide-line border-t border-line">
           <Toggle
             label="Submit when the candidate switches away"
-            description="Leaving full screen always submits. With this on, switching to another tab or app, or locking the screen, submits too."
+            description={`Leaving full screen always submits. With this on, switching to another tab or app, leaving the exam window for more than ${TIMING.focusLossSubmitMs / 1000} seconds (Spotlight, an AI overlay, a second screen), or locking the screen submits too.`}
             checked={value.strictFocus}
             onChange={(strictFocus) => onChange({ strictFocus })}
           />

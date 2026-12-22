@@ -8,7 +8,6 @@ import type { StudentExam } from "@/lib/exam-types";
 
 import { api, errorMessage, useSessionUser } from "../api";
 import { AppHeader } from "../app-header";
-import { SebSteps, useInsideSeb } from "../exam/seb-steps";
 import { CameraIcon, CheckIcon, ChevronRight, ClockIcon, DocIcon, MonitorIcon, ShieldIcon } from "../icons";
 import { Dot, Notice, Spinner, cx, type Tone } from "../ui";
 
@@ -149,8 +148,6 @@ export function StudentHome() {
   }, [user]);
 
   const firstName = user?.name.split(" ")[0];
-  const inSeb = useInsideSeb();
-  const showSeb = !inSeb && !!exams?.some((e) => e.requireSeb && (e.availability === "available" || e.availability === "upcoming"));
   const grouped = useMemo(() => {
     const out: Record<Group, StudentExam[]> = { ready: [], upcoming: [], past: [] };
     for (const exam of exams ?? []) out[groupOf(exam)].push(exam);
@@ -211,20 +208,14 @@ export function StudentHome() {
             </section>
           ))}
 
-        {showSeb && (
-          <section className="animate-enter mt-10" style={{ animationDelay: "100ms" }} aria-label="Safe Exam Browser">
-            <SebSteps />
-          </section>
-        )}
-
-        {exams && exams.length > 0 && !showSeb && (
+        {exams && exams.length > 0 && (
           <section className="animate-enter mt-12" style={{ animationDelay: "150ms" }} aria-labelledby="prep">
             <h2 id="prep" className="mb-2.5 px-1 text-[13px] font-medium text-muted">
               Before you start an exam
             </h2>
             <div className="grid gap-px overflow-hidden rounded-[18px] bg-line ring-1 ring-line sm:grid-cols-3">
               <Prep icon={<MonitorIcon size={19} />} title="Use a computer">
-                A laptop or desktop with a webcam and one screen.
+                A laptop or desktop with Chrome or Edge, a webcam and one screen.
               </Prep>
               <Prep icon={<CameraIcon size={19} />} title="Camera and microphone">
                 Both stay on for the whole exam. Nothing is recorded.

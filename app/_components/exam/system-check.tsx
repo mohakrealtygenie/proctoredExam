@@ -5,11 +5,18 @@ import { useEffect, useRef, useState } from "react";
 
 import { AudioMonitor } from "@/lib/proctor/client/audio-monitor";
 import type { StudentExam } from "@/lib/exam-types";
-import { isFullscreen, releaseKeyboardLock, requestFullscreen } from "@/lib/proctor/client/environment-monitor";
+import {
+  isDesktopDevice,
+  isFullscreen,
+  keyboardLockSupported,
+  releaseKeyboardLock,
+  requestFullscreen,
+} from "@/lib/proctor/client/environment-monitor";
 import {
   acquireMedia,
   createAnalysisVideo,
   describeMediaError,
+  detectGraphics,
   hasMultipleDisplays,
   listDevices,
   stopMedia,
@@ -18,14 +25,12 @@ import {
   type DeviceLists,
 } from "@/lib/proctor/client/media";
 import { detectObjects, headsetDevices, loadObjectDetector } from "@/lib/proctor/client/gadget-monitor";
-import { insideSeb, sebProof } from "@/lib/proctor/client/seb";
 import { calibrate, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
+import { TIMING } from "@/lib/proctor/protocol";
 
 import { CameraIcon, CheckIcon, ChevronLeft, ExpandIcon, MicIcon } from "../icons";
-import { api, errorMessage } from "../api";
 import { Button, Notice, Select, Spinner, cx, type Tone } from "../ui";
 import { CameraPreview } from "./camera-preview";
-import { SebSteps } from "./seb-steps";
 import { ExamSteps } from "./steps";
 import type { ReadyMedia } from "./exam-app";
 
@@ -51,21 +56,37 @@ function release(a: Acquired | null): void {
 }
 
 function environmentChecks(): Check[] {
-  const browserOk =
+  const basicsOk =
     window.isSecureContext &&
     !!navigator.mediaDevices?.getUserMedia &&
     typeof WebAssembly === "object" &&
     !!crypto?.subtle &&
-    (document.fullscreenEnabled || "webkitFullscreenEnabled" in document || insideSeb());
+    (document.fullscreenEnabled || "webkitFullscreenEnabled" in document);
+  // The lockdown needs Keyboard Lock (Chromium): without it Esc, Ctrl/Cmd+W and app switching can't be held back.
+  const lockOk = keyboardLockSupported();
+  const desktop = isDesktopDevice();
+  const graphics = detectGraphics();
   const displays = hasMultipleDisplays();
-  // Safe Exam Browser's page can't list displays, but SEB itself refuses to run with more than
-  // one display or with mirroring (allowedDisplaysMaxNumber 1), so a single display is guaranteed.
-  const sebEnforcesDisplays = displays === null && insideSeb();
   return [
     {
-      label: "Browser",
-      state: browserOk ? "pass" : "fail",
-      detail: browserOk ? "Secure connection, camera and WebAssembly available." : "This browser can't run the exam. Use the latest Safe Exam Browser.",
+      label: "Browser lockdown",
+      state: basicsOk && lockOk ? "pass" : "fail",
+      detail: !basicsOk
+        ? "This browser can't run the exam. Use the latest Google Chrome or Microsoft Edge over a secure (https) connection."
+        : !lockOk
+          ? "This browser can't lock the keyboard in full screen. Use the latest Google Chrome or Microsoft Edge."
+          : "Full screen, keyboard lock, camera and a secure connection are available.",
+    },
+    {
+      label: "Computer",
+      state: !desktop || graphics.verdict?.kind === "hypervisor" ? "fail" : graphics.verdict ? "warn" : "pass",
+      detail: !desktop
+        ? "Phones and tablets can't be used. Use a laptop or desktop computer."
+        : graphics.verdict?.kind === "hypervisor"
+          ? `This looks like a virtual machine (${graphics.verdict.match}). Take the exam on your own computer directly.`
+          : graphics.verdict
+            ? `Graphics acceleration is off (${graphics.verdict.match}). Turn on hardware acceleration in your browser settings if the exam runs slowly.`
+            : "Laptop or desktop, not a virtual machine.",
     },
     {
       label: "Automation",
@@ -74,29 +95,15 @@ function environmentChecks(): Check[] {
     },
     {
       label: "Displays",
-      state: displays === true ? "fail" : displays === null && !sebEnforcesDisplays ? "warn" : "pass",
+      state: displays === true ? "fail" : displays === null ? "warn" : "pass",
       detail:
         displays === true
           ? "More than one display is connected. Disconnect extra monitors, then re-check."
-          : sebEnforcesDisplays
-            ? "Single display. Safe Exam Browser blocks extra monitors and mirroring."
-            : displays === null
+          : displays === null
             ? "This browser does not report connected displays; extra monitors will still be flagged if detected."
             : "Single display.",
     },
   ];
-}
-
-async function verifySeb(): Promise<{ state: CheckState; detail: string }> {
-  try {
-    const proof = await sebProof();
-    const r = await api<{ required: boolean; ok: boolean; message: string | null }>("/api/proctor/seb", { method: "POST", json: { seb: proof } });
-    if (r.ok) return { state: "pass", detail: "Running in Safe Exam Browser with the exam settings." };
-    if (!r.required) return { state: "warn", detail: "Not required on this server (development mode)." };
-    return { state: "fail", detail: r.message ?? "Open this exam in Safe Exam Browser." };
-  } catch (e) {
-    return { state: "fail", detail: errorMessage(e) };
-  }
 }
 
 const STATE_TONE: Record<CheckState, Tone> = { pending: "neutral", running: "accent", pass: "ok", warn: "warn", fail: "danger" };
@@ -134,7 +141,6 @@ export function SystemCheck({
   const [modelError, setModelError] = useState<string | null>(null);
   const [objectDetector, setObjectDetector] = useState<ObjectDetector | null>(null);
   const [objectError, setObjectError] = useState<string | null>(null);
-  const [seb, setSeb] = useState<{ state: CheckState; detail: string }>({ state: "running", detail: "Checking for Safe Exam Browser…" });
   const [headsets, setHeadsets] = useState<string[] | null>(null);
   const [desk, setDesk] = useState<{ clearSince: number | null; seen: string[] }>({ clearSince: null, seen: [] });
   const [now, setNow] = useState(() => Date.now());
@@ -165,7 +171,6 @@ export function SystemCheck({
       (d) => !cancelled && setObjectDetector(d),
       (e: unknown) => !cancelled && setObjectError(e instanceof Error ? e.message : String(e)),
     );
-    void verifySeb().then((result) => !cancelled && setSeb(result));
     return () => {
       cancelled = true;
     };
@@ -305,7 +310,6 @@ export function SystemCheck({
       : modelError2
         ? { label: "Proctoring models", state: "fail", detail: modelError2 }
         : { label: "Proctoring models", state: "running", detail: "Loading face and device detection…" };
-  const sebCheck: Check = { label: "Safe Exam Browser", state: seb.state, detail: seb.detail };
   const headsetCheck: Check = !acquired
     ? { label: "Headphones and earbuds", state: "pending", detail: "Checked once your camera and microphone are on." }
     : headsets === null
@@ -324,13 +328,12 @@ export function SystemCheck({
         : { label: "Desk check", state: "running", detail: "Looking for phones, other screens and notes…" };
   const calibrationCheck: Check = { label: "Calibration", state: calibration.state, detail: calibration.message };
 
-  const checks = [sebCheck, ...env, cameraCheck, micCheck, headsetCheck, modelCheck, deskCheck, calibrationCheck];
+  const checks = [...env, cameraCheck, micCheck, headsetCheck, modelCheck, deskCheck, calibrationCheck];
   const ready = checks.every((c) => c.state === "pass" || c.state === "warn");
 
   const passed = checks.filter((c) => c.state === "pass" || c.state === "warn").length;
   const failed = checks.some((c) => c.state === "fail");
   const canCalibrate = !!acquired && !!landmarker && !virtual && calibration.state !== "running";
-  const showSebHelp = seb.state === "fail" && !insideSeb();
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
@@ -353,9 +356,6 @@ export function SystemCheck({
         </p>
       </div>
 
-      {showSebHelp ? (
-        <SebSteps className="animate-enter mt-7 max-w-2xl" />
-      ) : (
       <div className="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
         <section className="animate-enter space-y-3">
           {acquired ? (
@@ -448,10 +448,7 @@ export function SystemCheck({
                 <h2 className="text-[15px] font-semibold">
                   {passed} of {checks.length} ready
                 </h2>
-                <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => {
-                    setEnv(environmentChecks());
-                    void verifySeb().then(setSeb);
-                  }}>
+                <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => setEnv(environmentChecks())}>
                   Check again
                 </button>
               </div>
@@ -498,9 +495,12 @@ export function SystemCheck({
                 <ExpandIcon size={16} />
               </span>
               <p className="text-[14px] leading-relaxed text-pretty">
-                The exam opens in full screen and the timer starts.{" "}
+                The exam locks your browser in full screen and the timer starts.{" "}
                 <strong className="font-semibold">Leaving full screen submits it immediately</strong>
-                {exam.strictFocus ? ", and so does switching to another tab or app." : "."}
+                {exam.strictFocus
+                  ? `, and so does switching to another tab or app, or leaving the exam window for more than ${TIMING.focusLossSubmitMs / 1000} seconds.`
+                  : "."}{" "}
+                Right-click, copy and paste, screenshots and shortcuts are blocked and flagged.
               </p>
             </div>
             <Button size="lg" className="mt-4 w-full" onClick={() => void start()} disabled={!ready || starting}>
@@ -511,7 +511,6 @@ export function SystemCheck({
           </div>
         </section>
       </div>
-      )}
     </main>
   );
 }

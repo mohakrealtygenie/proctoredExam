@@ -62,8 +62,6 @@ export interface SessionRow {
 interface RequestMeta {
   ip: string;
   userAgent: string;
-  /** Safe Exam Browser version, when the start was verified as coming from SEB. */
-  seb?: string | null;
 }
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
@@ -413,7 +411,6 @@ export async function startSession(
           camera: client.camera?.label ?? null,
           microphone: client.microphone?.label ?? null,
           screen: client.screen ?? null,
-          safeExamBrowser: meta.seb === undefined ? "not required" : (meta.seb ?? "verified"),
         },
         now,
       ),
@@ -548,6 +545,8 @@ function closingReason(e: ParsedEvent, strictFocus: boolean): EndReason | null {
   if (e.type === "FULLSCREEN_EXIT" && e.phase === "start") return "fullscreen_exit";
   if (e.type === "PAGE_HIDE") return "page_left";
   if (strictFocus && e.type === "TAB_HIDDEN" && e.phase === "start") return "tab_hidden";
+  // The window was out of focus (another app or overlay in front) for longer than allowed.
+  if (strictFocus && e.type === "WINDOW_BLUR" && e.phase === "end" && (e.dur ?? 0) >= TIMING.focusLossSubmitMs) return "tab_hidden";
   return null;
 }
 

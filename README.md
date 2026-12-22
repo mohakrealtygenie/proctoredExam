@@ -58,11 +58,11 @@ Nothing is saved until the admin reviews the preview. Errors (missing answers, a
 - **Access is granted, never assumed.** Nobody can start an exam until an admin gives them access (Exam → Access): a whole course or batch, any selection of its students, or one student at a time. Students without access don't see the exam in their list, and the server refuses to start it.
 - **Email is the admin's choice.** Every grant asks whether to email the students. With "Yes", each student gets their own email (Resend; `RESEND_API_KEY`, `EMAIL_FROM`) with the exam link, their attempts and the exam rules. With "No", nothing is sent, and the exam simply appears in their list.
 - **One attempt** per student unless the exam allows more or an admin grants extra (Exam → Access, or "Allow another" on a result row). Starting is serialised per user, so double-clicks cannot create two attempts.
-- **Full screen is mandatory.** The exam starts only once full screen is active. Leaving it (Esc, or switching tabs, which exits full screen) **submits immediately** and uses up the attempt. In Chrome/Edge a single Esc tap is captured by the Keyboard Lock API; holding Esc still exits.
-- **Strict focus** (on by default, per exam): hiding the page (another app, minimising, locking the screen) also submits.
+- **Full screen is mandatory.** The exam starts only once full screen is active. Leaving it (holding Esc, or switching tabs, which exits full screen) **submits immediately** and uses up the attempt. The keyboard is locked to the page while in full screen, so a single Esc tap does nothing (see [Browser lockdown](#browser-lockdown)).
+- **Strict focus** (on by default, per exam): hiding the page (another app, minimising, locking the screen) also submits, and so does the window losing focus for more than 3 seconds (Spotlight, an AI assistant overlay, a click on a second screen).
 - **Closing or reloading** the page submits. Reopening the exam later closes the old attempt as "Closed or reloaded page"; it cannot be resumed.
 - **Answers save as they are chosen.** They travel in the signed event chain, so the server holds every answer the moment it is acknowledged, and submitting uploads nothing new. The server grades only what it holds.
-- The server enforces these rules on its own, not just the page: a `FULLSCREEN_EXIT`, `TAB_HIDDEN` or `PAGE_HIDE` event, or a heartbeat that reports leaving full screen, closes the attempt. Attempts past their deadline, or silent for 5 minutes, are closed and graded automatically.
+- The server enforces these rules on its own, not just the page: a `FULLSCREEN_EXIT`, `TAB_HIDDEN` or `PAGE_HIDE` event, a `WINDOW_BLUR` longer than 3 seconds (strict focus), or a heartbeat that reports leaving full screen, closes the attempt. Attempts past their deadline, or silent for 5 minutes, are closed and graded automatically.
 - **Results are admin-only.** No student endpoint returns scores, correct answers or explanations.
 
 ## Integrity model
@@ -74,28 +74,36 @@ The proctoring engine (`lib/proctor/client/*`) runs face, gaze, voice, camera, b
 3. **Silence is evidence.** Missing heartbeats produce `HEARTBEAT_GAP`; a stalled detector produces `DETECTOR_STALLED`.
 4. **Server-side scoring** of both risk (from `lib/proctor/catalog.ts`) and marks.
 
-Limits: a modified browser, a hardware capture device or a second device out of camera view can still defeat any browser-only proctor. Flagged attempts deserve human review, and high-stakes exams should use a locked-down browser.
+Limits: a modified browser, a hardware capture device or a second device out of camera view can still defeat any browser-only proctor. Flagged attempts deserve human review.
 
-## Safe Exam Browser (SEB)
+## Browser lockdown
 
-Exams only start inside [Safe Exam Browser](https://safeexambrowser.org), which a web page cannot replace: SEB
-runs the exam as a locked full-screen window and blocks other apps, tabs, screenshots, screen sharing and
-recording, extra displays and virtual machines, and asks the student to quit messaging, music, remote-control,
-screen-capture and AI apps and other browsers before it starts (list in `lib/server/seb.ts`).
+Exams run in a normal browser, locked down by the exam page itself (`lib/proctor/client/environment-monitor.ts`).
+The system check requires the latest **Chrome or Edge** (any Chromium browser) on a laptop or desktop, because only
+Chromium can lock the keyboard in full screen. Every blocked action is prevented, shown to the student for a moment
+("Flagged for review"), and recorded as a signed event that counts toward the attempt's flags and risk score.
 
-- **Settings file**: `GET /exam.seb` serves the SEB settings (start page = this portal, quit link =
-  `/seb/quit`). Students open it with `sebs://<host>/exam.seb` (`seb://` over http): the "Open in Safe Exam
-  Browser" button on the exam page does this. Emails link to the normal exam page, because mail apps strip
-  `sebs://` links.
-- **Verification**: before an attempt starts, the page sends SEB's `SafeExamBrowser.security.configKey`
-  (SHA-256 of page URL + Config Key). The server accepts the Config Key it computes for `/exam.seb` and any key in
-  `SEB_CONFIG_KEYS`. Edited settings give a different key and are refused. Set `SEB_BROWSER_EXAM_KEYS` to also
-  pin the SEB program version.
-- **First-time setup / if students see "running with different settings"**: open `/exam.seb` in SEB's
-  settings editor (Windows: SEB Config Tool; macOS: SEB > Settings), read the **Config Key** on the Exam tab, and
-  put it in `SEB_CONFIG_KEYS`. Test once on Windows and once on macOS before a real exam.
-- **Local development**: `PROCTOR_REQUIRE_SEB=0` lets the exam run in a normal browser.
-- **macOS Assessment Mode**: deployed exams turn it on (`lockdownModePolicy` 2, SEB 3.7+), so macOS itself blocks other apps, screenshots and screen sharing, and cuts every other app off the network. When the exam is served from `localhost` or a private network address SEB uses its classic kiosk mode instead (`lockdownModePolicy` 1), because it would also cut the local dev server off from the database (`ENOTFOUND` / `EHOSTUNREACH` as soon as SEB opens).
+| Locked | How | Recorded as |
+| --- | --- | --- |
+| Full screen | Leaving it submits the attempt (client and server). | `FULLSCREEN_EXIT` |
+| Other tabs, apps, windows | Hiding the page submits (strict focus). Losing focus for more than 3 s submits (strict focus); while away, the questions are hidden behind a cover so overlays and screenshots don't see them. | `TAB_HIDDEN`, `WINDOW_BLUR` |
+| Keyboard | `navigator.keyboard.lock()` holds keys the browser or OS would take (Esc, Ctrl/Cmd+W/T/N, Alt+Tab and the Windows key on Windows) so the page can cancel them. | see below |
+| App switching | Alt+Tab, Cmd+Tab, Windows-key shortcuts (Win+V clipboard history, Win+D…), Cmd+H/M, Alt/Option+Space launchers. | `APP_SWITCH_ATTEMPT` |
+| Screenshots and recording | Print Screen, Win+Shift+S, Win+G / Win+Alt+R, Cmd+Shift+3/4/5. The clipboard is wiped afterwards (and on start and every return to the window) so a Print Screen capture can't be pasted. Printing hides the page. | `SCREENSHOT_ATTEMPT`, `PRINT_ATTEMPT` |
+| Right-click | Mouse button, context-menu key and Shift+F10. | `CONTEXT_MENU_BLOCKED` |
+| Copy, cut, paste, drag | Blocked; text selection is off. | `CLIPBOARD_BLOCKED` |
+| Developer tools | F12, Ctrl/Cmd+Shift+I/J/C, Cmd+Option+I/J/C; docked DevTools detected from the viewport. | `DEVTOOLS_SHORTCUT`, `DEVTOOLS_SUSPECTED` |
+| Back / forward | Mouse side buttons, Alt+arrows, Cmd+[ ], trackpad swipe (`overscroll-behavior`), and a history trap that keeps the exam page. | `NAVIGATION_BLOCKED` |
+| Browser shortcuts | Reload, new tab/window, close, quit, find, save, view source, address bar, history, downloads. | `SHORTCUT_BLOCKED` |
+| Extra displays | Refused in the system check, flagged during the exam. | `MULTIPLE_DISPLAYS` |
+| Virtual machines | The WebGL graphics driver (VMware, VirtualBox, Parallels, QEMU, Hyper-V) fails the system check and is flagged. | `VIRTUAL_MACHINE` |
+| Extensions, automation | Injected elements, patched browser APIs and WebDriver are flagged. | `DOM_INJECTION`, `API_TAMPERING`, `AUTOMATION_DETECTED` |
+| Google Translate | The exam is marked `translate="no"`. | — |
+
+What a web page cannot do, unlike a kiosk browser: stop other apps from running, block OS-level screenshot or screen
+sharing tools outright, or see a second device. Which system keys the keyboard lock can hold back depends on the
+operating system (macOS keeps Cmd+Tab and its screenshot keys); a key that gets through is still caught by its effect,
+since the page is hidden or loses focus.
 
 ### Device and gadget detection
 

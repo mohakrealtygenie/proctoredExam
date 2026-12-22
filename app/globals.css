@@ -231,9 +231,15 @@ body {
 }
 
 /* While an exam is running: no text selection, and nothing to print. */
+html.exam-locked,
+html.exam-locked body {
+  /* No trackpad swipe back/forward and no pull-to-refresh. */
+  overscroll-behavior: none;
+}
 html.exam-locked body {
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 @media print {
   html.exam-locked body {

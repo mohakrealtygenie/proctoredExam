@@ -7,7 +7,7 @@ import { EnvironmentMonitor, isFullscreen, releaseKeyboardLock, type Environment
 import { FaceMonitor, type Emit, type EmitOptions } from "./face-monitor";
 import { GadgetMonitor } from "./gadget-monitor";
 import { IntegrityMonitor } from "./integrity-monitor";
-import type { AcquiredMedia } from "./media";
+import { detectGraphics, type AcquiredMedia } from "./media";
 import { Store } from "./store";
 import { Sustained } from "./sustained";
 import { Transport, type ClosedStatus, type ConnectionState, type PendingEvent } from "./transport";
@@ -25,6 +25,8 @@ export interface EngineState {
   micLive: boolean;
   /** Messages for conditions the candidate should correct right now. */
   warnings: { type: EventType; message: string }[];
+  /** The latest blocked action, shown to the candidate for a moment. `id` changes with every one. */
+  notice: { id: number; type: EventType; message: string } | null;
   /** Answer changes not yet stored by the server. */
   unsavedAnswers: number;
 }
@@ -59,6 +61,7 @@ export class ProctorEngine {
   private integrity!: IntegrityMonitor;
   private readonly cleanup: (() => void)[] = [];
   private readonly activeWarnings = new Map<EventType, string>();
+  private noticeSeq = 0;
   private stopped = false;
   private lastViewed: string | null = null;
   private readonly cameraLost: Sustained<Record<string, unknown>>;
@@ -70,10 +73,11 @@ export class ProctorEngine {
       endReason: null,
       faceCount: 0,
       connection: "online",
-      env: { visible: true, focused: true, fullscreen: isFullscreen(), online: navigator.onLine },
+      env: { visible: true, focused: true, fullscreen: isFullscreen(), online: navigator.onLine, awaySince: null },
       cameraLive: trackLive(opts.media.camera),
       micLive: trackLive(opts.media.microphone),
       warnings: [],
+      notice: null,
       unsavedAnswers: 0,
     });
     const lost = (type: EventType) =>
@@ -119,6 +123,8 @@ export class ProctorEngine {
       camera: media.camera.label.slice(0, 80),
     });
     if (media.virtualCamera) this.emit("VIRTUAL_CAMERA", { camera: media.camera.label.slice(0, 80), match: media.virtualCamera });
+    const graphics = detectGraphics();
+    if (graphics.verdict?.kind === "hypervisor") this.emit("VIRTUAL_MACHINE", { renderer: graphics.renderer, match: graphics.verdict.match });
 
     this.face.start();
     this.gadgets.start();
@@ -138,6 +144,9 @@ export class ProctorEngine {
     if (options.phase) payload.phase = options.phase;
     this.transport.enqueue(type, payload, at, options.durationMs);
 
+    if (spec.candidateNotice && options.phase !== "end") {
+      this.store.set({ notice: { id: ++this.noticeSeq, type, message: spec.candidateNotice } });
+    }
     if (spec.candidateWarning) {
       if (options.phase === "start") this.activeWarnings.set(type, spec.candidateWarning);
       if (options.phase === "end") this.activeWarnings.delete(type);

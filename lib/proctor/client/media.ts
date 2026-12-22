@@ -1,4 +1,5 @@
 import type { ClientInfo } from "../protocol";
+import { classifyRenderer, type GraphicsVerdict } from "./heuristics";
 
 /**
  * Software cameras that can feed arbitrary video (pre-recorded clips, a
@@ -93,6 +94,23 @@ export async function acquireMedia(cameraId?: string, microphoneId?: string): Pr
 
 export function stopMedia(media: AcquiredMedia | null): void {
   media?.stream.getTracks().forEach((t) => t.stop());
+}
+
+/** The graphics driver the browser renders with, and whether it belongs to a virtual machine or no GPU at all. */
+export function detectGraphics(): { renderer: string | null; verdict: GraphicsVerdict | null } {
+  let renderer: string | null = null;
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (gl) {
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const value: unknown = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+      renderer = typeof value === "string" ? value.slice(0, 200) : null;
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    renderer = null;
+  }
+  return { renderer, verdict: classifyRenderer(renderer) };
 }
 
 export function hasMultipleDisplays(): boolean | null {

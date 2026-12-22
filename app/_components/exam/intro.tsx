@@ -5,11 +5,11 @@ import { useState, type ReactNode } from "react";
 
 import { formatDateTime } from "@/lib/format";
 import type { StudentExam } from "@/lib/exam-types";
+import { TIMING } from "@/lib/proctor/protocol";
 
 import { CameraIcon, CheckIcon, ChevronLeft, ChevronRight, ClockIcon, ExpandIcon, FlagIcon, LockIcon, WarningIcon } from "../icons";
 import { attemptsLeft, availabilityBadge } from "../student/student-home";
 import { Button, Dot, Notice, cx } from "../ui";
-import { SebSteps, useInsideSeb } from "./seb-steps";
 import { ExamSteps } from "./steps";
 
 function Rule({ icon, title, children, critical }: { icon: ReactNode; title: string; children: ReactNode; critical?: boolean }) {
@@ -37,8 +37,6 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () => void }) {
   const [consent, setConsent] = useState(false);
-  const inSeb = useInsideSeb();
-  const needsSeb = exam.requireSeb && !inSeb;
   const left = attemptsLeft(exam);
   const status = availabilityBadge(exam);
   const canStart = exam.availability === "available" || exam.availability === "in_progress";
@@ -55,16 +53,12 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
   }
 
   const rules: { icon: ReactNode; title: string; body: string; critical?: boolean }[] = [
-    ...(exam.requireSeb
-      ? [
-          {
-            icon: <LockIcon size={17} />,
-            title: "Safe Exam Browser only",
-            body: "The exam runs in Safe Exam Browser, which locks your computer: no other apps, tabs, screenshots or screen sharing.",
-            critical: true,
-          },
-        ]
-      : []),
+    {
+      icon: <LockIcon size={17} />,
+      title: "Locked browser",
+      body: "Use the latest Chrome or Edge on a laptop or desktop. Right-click, copy and paste, screenshots, printing, shortcuts, developer tools and the back button are blocked, and every attempt is flagged for review.",
+      critical: true,
+    },
     {
       icon: <ExpandIcon size={17} />,
       title: "Stay in full screen",
@@ -76,7 +70,7 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
           {
             icon: <WarningIcon size={17} />,
             title: "Don't switch windows",
-            body: "Switching tabs or apps, reloading, or locking your screen also submits it.",
+            body: `Switching tabs or apps, leaving the exam window for more than ${TIMING.focusLossSubmitMs / 1000} seconds, reloading, or locking your screen also submits it.`,
             critical: true,
           },
         ]
@@ -153,9 +147,7 @@ export function Intro({ exam, onContinue }: { exam: StudentExam; onContinue: () 
 
         {/* Action: under the summary on desktop, after the rules on phones */}
         <section className="animate-enter self-start lg:col-start-1 lg:row-start-2" style={{ animationDelay: "80ms" }}>
-          {!blocked && needsSeb ? (
-            <SebSteps />
-          ) : blocked ? (
+          {blocked ? (
             <div className="flex gap-3 rounded-[18px] bg-surface p-5 ring-1 ring-line">
               <span className="mt-0.5 shrink-0 text-muted">
                 <LockIcon size={18} />
