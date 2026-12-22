@@ -29,9 +29,24 @@ function keyboardApi(): KeyboardLock | undefined {
   return (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
 }
 
-/** Chromium (Chrome, Edge, Brave, Opera, Arc) can lock the keyboard while in full screen. */
+/**
+ * Chromium (Chrome, Edge, Brave, Opera, Arc) can lock the keyboard while in full screen.
+ * Brave hides the API on websites while its fingerprint blocking is on; see isBraveBrowser().
+ */
 export function keyboardLockSupported(): boolean {
   return typeof keyboardApi()?.lock === "function";
+}
+
+/**
+ * Brave. Its Shields swap navigator.keyboard for a stand-in without lock() on https sites,
+ * until the student turns off fingerprint blocking (or Shields) for the exam site.
+ */
+export function isBraveBrowser(): boolean {
+  const nav = navigator as Navigator & {
+    brave?: { isBrave?: unknown };
+    userAgentData?: { brands?: { brand: string }[] };
+  };
+  return typeof nav.brave?.isBrave === "function" || !!nav.userAgentData?.brands?.some((b) => b.brand === "Brave");
 }
 
 /** A laptop or desktop: a precise pointer (mouse or trackpad), not only a touch screen. */

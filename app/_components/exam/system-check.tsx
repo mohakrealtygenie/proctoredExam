@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { AudioMonitor } from "@/lib/proctor/client/audio-monitor";
 import type { StudentExam } from "@/lib/exam-types";
 import {
+  isBraveBrowser,
   isDesktopDevice,
   isFullscreen,
   keyboardLockSupported,
@@ -74,7 +75,9 @@ function environmentChecks(): Check[] {
       detail: !basicsOk
         ? "This browser can't run the exam. Use the latest Google Chrome or Microsoft Edge over a secure (https) connection."
         : !lockOk
-          ? "This browser can't lock the keyboard in full screen. Use the latest Google Chrome or Microsoft Edge."
+          ? isBraveBrowser()
+            ? "Brave Shields is hiding the keyboard lock. Click the Brave lion icon in the address bar and turn off fingerprint blocking (or Shields) for this site, then check again. Or use Google Chrome or Microsoft Edge."
+            : "This browser can't lock the keyboard in full screen. Use the latest Google Chrome or Microsoft Edge."
           : "Full screen, keyboard lock, camera and a secure connection are available.",
     },
     {

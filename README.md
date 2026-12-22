@@ -80,7 +80,8 @@ Limits: a modified browser, a hardware capture device or a second device out of 
 
 Exams run in a normal browser, locked down by the exam page itself (`lib/proctor/client/environment-monitor.ts`).
 The system check requires the latest **Chrome or Edge** (any Chromium browser) on a laptop or desktop, because only
-Chromium can lock the keyboard in full screen. Every blocked action is prevented, shown to the student for a moment
+Chromium can lock the keyboard in full screen. Brave is Chromium but its Shields hide `navigator.keyboard.lock` on
+websites, so the check tells Brave users to turn off fingerprint blocking (or Shields) for the exam site. Every blocked action is prevented, shown to the student for a moment
 ("Flagged for review"), and recorded as a signed event that counts toward the attempt's flags and risk score.
 
 | Locked | How | Recorded as |
