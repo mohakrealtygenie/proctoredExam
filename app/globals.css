@@ -21,6 +21,9 @@
   --accent-soft: #e8f1fc;
   --ok: #1a7f37;
   --ok-soft: #e7f6ec;
+  /* Bright system green for signals drawn over the camera image. */
+  --ok-vivid: #34c759;
+  --warn-vivid: #ff9f0a;
   --warn: #b25000;
   --warn-soft: #fff3e0;
   --danger: #d70015;
@@ -49,6 +52,8 @@
   --color-accent-soft: var(--accent-soft);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
+  --color-ok-vivid: var(--ok-vivid);
+  --color-warn-vivid: var(--warn-vivid);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-danger: var(--danger);

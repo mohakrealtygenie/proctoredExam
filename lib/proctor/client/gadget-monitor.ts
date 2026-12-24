@@ -54,6 +54,8 @@ const MIN_SCORE: Record<string, number> = { "cell phone": 0.35, remote: 0.5, lap
 export interface SeenObject {
   label: string;
   score: number;
+  /** Where it is in the camera frame, normalised 0..1 (unmirrored). */
+  box?: { x: number; y: number; width: number; height: number };
 }
 
 let lastTimestamp = 0;
@@ -70,7 +72,15 @@ export function detectObjects(detector: ObjectDetector, video: HTMLVideoElement)
     const top = d.categories[0];
     if (!top) continue;
     const label = top.categoryName;
-    if (top.score >= (MIN_SCORE[label] ?? 0.5)) seen.push({ label: label === "remote" ? "cell phone" : label, score: top.score });
+    if (top.score < (MIN_SCORE[label] ?? 0.5)) continue;
+    const b = d.boundingBox;
+    seen.push({
+      label: label === "remote" ? "cell phone" : label,
+      score: top.score,
+      box: b
+        ? { x: b.originX / video.videoWidth, y: b.originY / video.videoHeight, width: b.width / video.videoWidth, height: b.height / video.videoHeight }
+        : undefined,
+    });
   }
   return seen;
 }

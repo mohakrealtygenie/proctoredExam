@@ -59,6 +59,13 @@ export const CameraIcon = (p: IconProps) => (
     <path d="M16 10.5l5-3v9l-5-3" />
   </Icon>
 );
+/** Face ID-style frame: corner brackets around a face. */
+export const FaceScanIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 8.5V6.5A2.5 2.5 0 016.5 4h2M15.5 4h2A2.5 2.5 0 0120 6.5v2M20 15.5v2a2.5 2.5 0 01-2.5 2.5h-2M8.5 20h-2A2.5 2.5 0 014 17.5v-2" />
+    <path d="M9 9.5v1.5M15 9.5v1.5M12 9.5v3.5h-1M9.5 15.5a3.6 3.6 0 005 0" />
+  </Icon>
+);
 export const MicIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="9" y="3" width="6" height="11" rx="3" />

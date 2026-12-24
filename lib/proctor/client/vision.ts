@@ -118,7 +118,8 @@ function poseFromMatrix(data: number[] | undefined): { yaw: number; pitch: numbe
   };
 }
 
-function boundingBox(landmarks: NormalizedLandmark[]) {
+/** Normalised (0..1, unmirrored) box around a face's landmarks. */
+export function boundingBox(landmarks: NormalizedLandmark[]) {
   let minX = 1;
   let minY = 1;
   let maxX = 0;
@@ -224,7 +225,7 @@ export async function calibrate(
   const started = performance.now();
   while (collected.length < samples) {
     if (performance.now() - started > timeoutMs) {
-      throw new Error("Calibration timed out. Make sure only your face is visible and well lit, then try again.");
+      throw new Error("The face scan didn't finish. Make sure only your face is in view and the room is well lit, then try again.");
     }
     const result = detect(landmarker, video);
     const count = result?.faceLandmarks.length ?? 0;

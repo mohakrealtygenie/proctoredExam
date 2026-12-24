@@ -1,7 +1,7 @@
 "use client";
 
 import type { FaceLandmarker, ObjectDetector } from "@mediapipe/tasks-vision";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { AudioMonitor } from "@/lib/proctor/client/audio-monitor";
 import type { StudentExam } from "@/lib/exam-types";
@@ -25,11 +25,11 @@ import {
   type AcquiredMedia,
   type DeviceLists,
 } from "@/lib/proctor/client/media";
-import { detectObjects, headsetDevices, loadObjectDetector } from "@/lib/proctor/client/gadget-monitor";
-import { calibrate, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
+import { detectObjects, headsetDevices, loadObjectDetector, type SeenObject } from "@/lib/proctor/client/gadget-monitor";
+import { boundingBox, calibrate, detect, faceMetrics, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
 import { TIMING } from "@/lib/proctor/protocol";
 
-import { CameraIcon, CheckIcon, ChevronLeft, ExpandIcon, MicIcon } from "../icons";
+import { CameraIcon, CheckIcon, ChevronLeft, ChevronRight, ExpandIcon, FaceScanIcon, MicIcon, WarningIcon } from "../icons";
 import { Button, Notice, Select, Spinner, cx, type Tone } from "../ui";
 import { CameraPreview } from "./camera-preview";
 import { ExamSteps } from "./steps";
@@ -41,6 +41,8 @@ interface Check {
   label: string;
   state: CheckState;
   detail: string;
+  /** What the candidate should do (or wait for) while this check isn't done. */
+  todo?: string;
 }
 
 interface Acquired {
@@ -48,6 +50,8 @@ interface Acquired {
   video: HTMLVideoElement;
   audio: AudioMonitor;
 }
+
+const isDone = (c: Check) => c.state === "pass" || c.state === "warn";
 
 function release(a: Acquired | null): void {
   if (!a) return;
@@ -65,20 +69,22 @@ function environmentChecks(): Check[] {
     (document.fullscreenEnabled || "webkitFullscreenEnabled" in document);
   // The lockdown needs Keyboard Lock (Chromium): without it Esc, Ctrl/Cmd+W and app switching can't be held back.
   const lockOk = keyboardLockSupported();
+  const brave = isBraveBrowser();
   const desktop = isDesktopDevice();
   const graphics = detectGraphics();
   const displays = hasMultipleDisplays();
   return [
     {
-      label: "Browser lockdown",
+      label: "Browser",
       state: basicsOk && lockOk ? "pass" : "fail",
       detail: !basicsOk
         ? "This browser can't run the exam. Use the latest Google Chrome or Microsoft Edge over a secure (https) connection."
         : !lockOk
-          ? isBraveBrowser()
+          ? brave
             ? "Brave Shields is hiding the keyboard lock. Click the Brave lion icon in the address bar and turn off fingerprint blocking (or Shields) for this site, then check again. Or use Google Chrome or Microsoft Edge."
             : "This browser can't lock the keyboard in full screen. Use the latest Google Chrome or Microsoft Edge."
-          : "Full screen, keyboard lock, camera and a secure connection are available.",
+          : "Supports full screen, keyboard lock and a secure connection.",
+      todo: basicsOk && !lockOk && brave ? "Turn off Brave Shields for this site" : "Switch to Chrome or Edge",
     },
     {
       label: "Computer",
@@ -89,46 +95,233 @@ function environmentChecks(): Check[] {
           ? `This looks like a virtual machine (${graphics.verdict.match}). Take the exam on your own computer directly.`
           : graphics.verdict
             ? `Graphics acceleration is off (${graphics.verdict.match}). Turn on hardware acceleration in your browser settings if the exam runs slowly.`
-            : "Laptop or desktop, not a virtual machine.",
+            : "A laptop or desktop, not a virtual machine.",
+      todo: !desktop ? "Switch to a laptop or desktop" : "Use your own computer, not a virtual machine",
     },
     {
       label: "Automation",
       state: navigator.webdriver ? "fail" : "pass",
-      detail: navigator.webdriver ? "This browser is being controlled by automation software." : "No automation detected.",
+      detail: navigator.webdriver ? "This browser is being controlled by automation software." : "No automation software is controlling this browser.",
+      todo: "Close the automation software",
     },
     {
       label: "Displays",
       state: displays === true ? "fail" : displays === null ? "warn" : "pass",
       detail:
         displays === true
-          ? "More than one display is connected. Disconnect extra monitors, then re-check."
+          ? "More than one display is connected. Disconnect extra monitors, then check again."
           : displays === null
             ? "This browser does not report connected displays; extra monitors will still be flagged if detected."
-            : "Single display.",
+            : "Only one display is connected.",
+      todo: "Disconnect extra monitors",
     },
   ];
 }
 
+// ── Face guide ──────────────────────────────────────────────────────────────
+
+/** The preview is shown 4:3, mirrored, and cropped to fill (object-cover). */
+const PREVIEW_ASPECT = 4 / 3;
+/** The face oval, as fractions of the preview: centred, 38% wide and 62% tall. */
+const OVAL = { rx: 0.19, ry: 0.31 };
+/** The same oval in a 100×75 viewBox, starting at 12 o'clock so the scan ring fills clockwise from the top. */
+const OVAL_PATH = "M50 14.25A19 23.25 0 1 1 50 60.75A19 23.25 0 1 1 50 14.25";
+
+/** Maps normalised camera-frame coordinates to where they appear in the mirrored, cropped preview. */
+function previewMapping(video: HTMLVideoElement) {
+  const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : PREVIEW_ASPECT;
+  const fx = aspect > PREVIEW_ASPECT ? PREVIEW_ASPECT / aspect : 1;
+  const fy = aspect < PREVIEW_ASPECT ? aspect / PREVIEW_ASPECT : 1;
+  return {
+    x: (x: number) => 1 - (x - (1 - fx) / 2) / fx,
+    y: (y: number) => (y - (1 - fy) / 2) / fy,
+    w: (w: number) => w / fx,
+    h: (h: number) => h / fy,
+  };
+}
+
+interface FaceHint {
+  ok: boolean;
+  text: string;
+}
+
+/** Live coaching before the face scan: where the face sits relative to the oval the candidate sees. */
+function faceHint(landmarker: FaceLandmarker, video: HTMLVideoElement): FaceHint | null {
+  const result = detect(landmarker, video);
+  if (!result) return null;
+  const faces = result.faceLandmarks;
+  if (faces.length === 0) return { ok: false, text: "We can't see your face. Sit facing the camera." };
+  if (faces.length > 1) return { ok: false, text: "Only you should be in view." };
+  const box = boundingBox(faces[0]!);
+  const view = previewMapping(video);
+  const cx = view.x((box.minX + box.maxX) / 2);
+  const cy = view.y((box.minY + box.maxY) / 2);
+  const height = view.h(box.maxY - box.minY);
+  if (height < 0.22) return { ok: false, text: "Move a little closer to the camera." };
+  if (height > 0.8) return { ok: false, text: "Move back a little." };
+  const dx = (cx - 0.5) / OVAL.rx;
+  const dy = (cy - 0.5) / OVAL.ry;
+  if (dx * dx + dy * dy > 0.3) {
+    // The preview is a mirror: moving to your left moves your image left.
+    if (Math.abs(dx) > Math.abs(dy)) return { ok: false, text: cx > 0.5 ? "Move a little to your left." : "Move a little to your right." };
+    return { ok: false, text: "Tilt your screen until your face is inside the oval." };
+  }
+  // Same tolerance the scan itself uses, so "looks good" means the scan will accept these frames.
+  if (Math.abs(faceMetrics(result, 0).yawRatio - 0.5) >= 0.2) return { ok: false, text: "Turn to face the screen." };
+  return { ok: true, text: "Looks good. Now press Start face scan." };
+}
+
+function FaceGuide({ state, progress, aligned }: { state: CheckState; progress: number; aligned: boolean }) {
+  const maskId = `face-oval-${useId().replace(/[^\w-]/g, "")}`;
+  const done = state === "pass";
+  const scanning = state === "running";
+  return (
+    <svg viewBox="0 0 100 75" preserveAspectRatio="none" aria-hidden className="pointer-events-none absolute inset-0 size-full">
+      <defs>
+        <mask id={maskId}>
+          <rect width="100" height="75" fill="white" />
+          <path d={OVAL_PATH} fill="black" />
+        </mask>
+      </defs>
+      {/* Dim everything outside the oval so the eye goes straight to it. */}
+      <rect width="100" height="75" mask={`url(#${maskId})`} className="fill-black transition-[fill-opacity] duration-500" style={{ fillOpacity: done ? 0.12 : 0.42 }} />
+      <path
+        d={OVAL_PATH}
+        fill="none"
+        strokeWidth={0.55}
+        strokeDasharray={done || scanning || aligned ? undefined : "1.6 1.2"}
+        // Dashed while you're getting into place, solid once you're in it, green only when the scan is saved.
+        className={cx("transition-[stroke,stroke-opacity] duration-300", done ? "stroke-ok-vivid" : "stroke-white")}
+        style={{ strokeOpacity: scanning ? 0.3 : done || aligned ? 1 : 0.8 }}
+      />
+      {scanning && (
+        <path
+          d={OVAL_PATH}
+          pathLength={100}
+          fill="none"
+          strokeWidth={0.95}
+          strokeLinecap="round"
+          strokeDasharray="100 100"
+          className="stroke-white"
+          style={{ strokeDashoffset: 100 - progress * 100, transition: "stroke-dashoffset 160ms linear" }}
+        />
+      )}
+    </svg>
+  );
+}
+
+// ── Checklist ───────────────────────────────────────────────────────────────
+
 const STATE_TONE: Record<CheckState, Tone> = { pending: "neutral", running: "accent", pass: "ok", warn: "warn", fail: "danger" };
 
-function StateIcon({ state }: { state: CheckState }) {
-  if (state === "running") return <Spinner className="size-[18px] text-accent" />;
+function StateIcon({ state, small }: { state: CheckState; small?: boolean }) {
+  const box = small ? "size-[18px]" : "size-[22px]";
+  if (state === "running") {
+    return (
+      <span className={cx("flex items-center justify-center", box)}>
+        <Spinner className={cx("text-accent", small ? "size-[15px]" : "size-[18px]")} />
+      </span>
+    );
+  }
   const tone = STATE_TONE[state];
   return (
     <span
       className={cx(
-        "flex size-[22px] items-center justify-center rounded-full",
+        "flex shrink-0 items-center justify-center rounded-full",
+        box,
         tone === "ok" && "bg-ok text-white",
         tone === "warn" && "bg-warn text-white",
         tone === "danger" && "bg-danger text-white",
         tone === "neutral" && "border-2 border-surface-3",
       )}
     >
-      {state === "pass" && <CheckIcon size={14} strokeWidth={2.6} />}
-      {(state === "warn" || state === "fail") && <span className="text-[13px] leading-none font-bold">!</span>}
+      {state === "pass" && <CheckIcon size={small ? 11 : 14} strokeWidth={2.8} />}
+      {(state === "warn" || state === "fail") && <span className={cx("leading-none font-bold", small ? "text-[11px]" : "text-[13px]")}>!</span>}
     </span>
   );
 }
+
+/** Worst state first: what a collapsed group shows. */
+const SUMMARY_ORDER: CheckState[] = ["fail", "running", "pending", "warn", "pass"];
+
+function groupSummary(checks: Check[]): { state: CheckState; text: string } {
+  const state = SUMMARY_ORDER.find((s) => checks.some((c) => c.state === s)) ?? "pass";
+  const failing = checks.filter((c) => c.state === "fail").length;
+  const done = checks.filter(isDone).length;
+  const text =
+    failing > 0
+      ? `${failing} to fix`
+      : done < checks.length
+        ? `${done} of ${checks.length} done`
+        : state === "warn"
+          ? "Passed, with a note"
+          : checks.length === 1
+            ? "Passed"
+            : `All ${checks.length} passed`;
+  return { state, text };
+}
+
+function CheckGroup({ title, checks, open, onToggle }: { title: string; checks: Check[]; open: boolean; onToggle: () => void }) {
+  const panelId = useId();
+  const summary = groupSummary(checks);
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={onToggle}
+        className="focus-ring flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors duration-150 hover:bg-surface-2/70"
+      >
+        <StateIcon state={summary.state} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold tracking-[-0.012em]">{title}</span>
+          <span className={cx("block text-[13px]", summary.state === "fail" ? "text-danger" : "text-muted")}>{summary.text}</span>
+        </span>
+        <ChevronRight size={16} className={cx("shrink-0 text-subtle transition-transform duration-200 ease-[var(--ease-out)]", open && "rotate-90")} />
+      </button>
+      <div
+        id={panelId}
+        inert={!open}
+        className={cx(
+          "grid transition-[grid-template-rows] duration-300 ease-[var(--ease-out)] motion-reduce:transition-none",
+          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+      >
+        <ul className="min-h-0 overflow-hidden">
+          {checks.map((c) => (
+            <li key={c.label} className="flex items-start gap-3 pr-5 pb-3 pl-[54px] first:pt-0.5">
+              <span className="mt-px">
+                <StateIcon state={c.state} small />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-medium">{c.label}</p>
+                <p className={cx("mt-0.5 text-[13px] text-pretty break-words", c.state === "fail" ? "text-danger" : "text-muted")}>{c.detail}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </li>
+  );
+}
+
+// ── Desk check labels ───────────────────────────────────────────────────────
+
+/** For sentences: "The camera can see a phone." */
+const DESK_ARTICLE: Record<string, string> = { "cell phone": "a phone", laptop: "another screen", tv: "another screen", book: "a book or notes" };
+/** For the camera overlay: "Phone in view". */
+const DESK_NAME: Record<string, string> = { "cell phone": "phone", laptop: "another screen", tv: "another screen", book: "book or notes" };
+
+function joinAnd(items: string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function capitalise(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+const SCAN_HOLD = "Hold still and keep looking at the middle of the screen.";
 
 export function SystemCheck({
   exam,
@@ -145,19 +338,22 @@ export function SystemCheck({
   const [objectDetector, setObjectDetector] = useState<ObjectDetector | null>(null);
   const [objectError, setObjectError] = useState<string | null>(null);
   const [headsets, setHeadsets] = useState<string[] | null>(null);
-  const [desk, setDesk] = useState<{ clearSince: number | null; seen: string[] }>({ clearSince: null, seen: [] });
+  const [desk, setDesk] = useState<{ clearSince: number | null; seen: SeenObject[] }>({ clearSince: null, seen: [] });
   const [now, setNow] = useState(() => Date.now());
   const [acquired, setAcquired] = useState<Acquired | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceLists | null>(null);
   const [level, setLevel] = useState(0);
+  const [heard, setHeard] = useState(false);
+  const [hint, setHint] = useState<FaceHint | null>(null);
   const [calibration, setCalibration] = useState<{ state: CheckState; progress: number; message: string; baseline: Baseline | null }>({
     state: "pending",
     progress: 0,
-    message: "Enable your camera first.",
+    message: "",
     baseline: null,
   });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -189,7 +385,11 @@ export function SystemCheck({
 
   useEffect(() => {
     if (!acquired) return;
-    const id = window.setInterval(() => setLevel(acquired.audio.level), 100);
+    const id = window.setInterval(() => {
+      const l = acquired.audio.level;
+      setLevel(l);
+      if (l > 0.25) setHeard(true);
+    }, 100);
     return () => window.clearInterval(id);
   }, [acquired]);
 
@@ -212,9 +412,9 @@ export function SystemCheck({
   useEffect(() => {
     if (!acquired || !objectDetector) return;
     const id = window.setInterval(() => {
-      let seen: string[] = [];
+      let seen: SeenObject[] = [];
       try {
-        seen = [...new Set(detectObjects(objectDetector, acquired.video).map((o) => o.label))];
+        seen = detectObjects(objectDetector, acquired.video);
       } catch {
         seen = [];
       }
@@ -225,13 +425,29 @@ export function SystemCheck({
     return () => window.clearInterval(id);
   }, [acquired, objectDetector]);
 
+  // Face position coaching, until the scan starts or is done.
+  const coaching = !!acquired && !!landmarker && calibration.state !== "running" && calibration.state !== "pass";
+  useEffect(() => {
+    if (!coaching || !acquired || !landmarker) return;
+    const id = window.setInterval(() => {
+      try {
+        setHint(faceHint(landmarker, acquired.video));
+      } catch {
+        setHint(null);
+      }
+    }, 300);
+    return () => window.clearInterval(id);
+  }, [coaching, acquired, landmarker]);
+
   async function enableMedia(cameraId?: string, microphoneId?: string) {
     setMediaBusy(true);
     setMediaError(null);
     release(acquiredRef.current);
     acquiredRef.current = null;
     setAcquired(null);
-    setCalibration({ state: "pending", progress: 0, message: "Starting camera…", baseline: null });
+    setHint(null);
+    setHeard(false);
+    setCalibration({ state: "pending", progress: 0, message: "", baseline: null });
     try {
       const media = await acquireMedia(cameraId, microphoneId);
       const video = createAnalysisVideo(media.stream);
@@ -242,12 +458,10 @@ export function SystemCheck({
       await audio.start();
       setAcquired(next);
       setDevices(await listDevices());
-      setCalibration({ state: "pending", progress: 0, message: "Look at the centre of the screen, then calibrate.", baseline: null });
     } catch (e) {
       release(acquiredRef.current);
       acquiredRef.current = null;
       setMediaError(describeMediaError(e));
-      setCalibration({ state: "pending", progress: 0, message: "Enable your camera first.", baseline: null });
     } finally {
       setMediaBusy(false);
     }
@@ -256,12 +470,21 @@ export function SystemCheck({
   async function runCalibration() {
     const a = acquiredRef.current;
     if (!a || !landmarker) return;
-    setCalibration({ state: "running", progress: 0, message: "Hold still and look at the centre of the screen…", baseline: null });
+    setCalibration({ state: "running", progress: 0, message: SCAN_HOLD, baseline: null });
     try {
       const baseline = await calibrate(landmarker, a.video, (p) =>
-        setCalibration((c) => ({ ...c, progress: p.progress, message: p.message })),
+        setCalibration((c) => ({
+          ...c,
+          progress: p.progress,
+          message:
+            p.faceCount === 0
+              ? "We lost your face. Move back inside the oval."
+              : p.faceCount > 1
+                ? "Someone else is in view. Only you should be visible."
+                : SCAN_HOLD,
+        })),
       );
-      setCalibration({ state: "pass", progress: 1, message: "Calibrated to your normal sitting position.", baseline });
+      setCalibration({ state: "pass", progress: 1, message: "", baseline });
     } catch (e) {
       setCalibration({ state: "fail", progress: 0, message: e instanceof Error ? e.message : String(e), baseline: null });
     }
@@ -293,50 +516,95 @@ export function SystemCheck({
     }
   }
 
+  const TURN_ON = "Turn on your camera and microphone";
   const virtual = acquired?.media.virtualCamera ?? null;
   const cameraCheck: Check = acquired
     ? virtual
-      ? { label: "Camera", state: "fail", detail: `${virtual} detected. Select your physical webcam.` }
+      ? { label: "Camera", state: "fail", detail: `${virtual} detected. Choose your real webcam below the preview.`, todo: "Choose your real webcam" }
       : { label: "Camera", state: "pass", detail: acquired.media.camera.label || "Camera connected." }
     : mediaError
-      ? { label: "Camera", state: "fail", detail: mediaError }
-      : { label: "Camera", state: mediaBusy ? "running" : "pending", detail: "Camera access is required." };
+      ? { label: "Camera", state: "fail", detail: mediaError, todo: "Allow camera access" }
+      : { label: "Camera", state: mediaBusy ? "running" : "pending", detail: "Needed so the exam can be proctored.", todo: TURN_ON };
   const micCheck: Check = acquired
     ? acquired.media.microphone
       ? { label: "Microphone", state: "pass", detail: acquired.media.microphone.label || "Microphone connected." }
-      : { label: "Microphone", state: "fail", detail: "No microphone track. Connect a microphone." }
-    : { label: "Microphone", state: mediaBusy ? "running" : "pending", detail: "Microphone access is required." };
-  const modelError2 = modelError ?? objectError;
+      : { label: "Microphone", state: "fail", detail: "No microphone found. Connect one, then turn your camera on again.", todo: "Connect a microphone" }
+    : { label: "Microphone", state: mediaBusy ? "running" : "pending", detail: "Needed so the exam can be proctored.", todo: TURN_ON };
+  const anyModelError = modelError ?? objectError;
   const modelCheck: Check =
     landmarker && objectDetector
-      ? { label: "Proctoring models", state: "pass", detail: "Face and device detection loaded on this device." }
-      : modelError2
-        ? { label: "Proctoring models", state: "fail", detail: modelError2 }
-        : { label: "Proctoring models", state: "running", detail: "Loading face and device detection…" };
+      ? { label: "Proctoring tools", state: "pass", detail: "Face and phone detection is ready on this device." }
+      : anyModelError
+        ? { label: "Proctoring tools", state: "fail", detail: anyModelError, todo: "Reload the page to try again" }
+        : { label: "Proctoring tools", state: "running", detail: "Loading face and phone detection…", todo: "Getting the proctoring tools ready…" };
   const headsetCheck: Check = !acquired
-    ? { label: "Headphones and earbuds", state: "pending", detail: "Checked once your camera and microphone are on." }
+    ? { label: "Headphones and earbuds", state: "pending", detail: "Checked once your camera is on.", todo: TURN_ON }
     : headsets === null
-      ? { label: "Headphones and earbuds", state: "running", detail: "Checking connected audio devices…" }
+      ? { label: "Headphones and earbuds", state: "running", detail: "Checking connected audio devices…", todo: "Checking for headphones…" }
       : headsets.length > 0
-        ? { label: "Headphones and earbuds", state: "fail", detail: `Disconnect ${headsets.join(", ")}. Use your computer's built-in microphone and speakers.` }
+        ? {
+            label: "Headphones and earbuds",
+            state: "fail",
+            detail: `Disconnect ${headsets.join(", ")}. Use your computer's built-in microphone and speakers.`,
+            todo: "Disconnect your headphones or earbuds",
+          }
         : { label: "Headphones and earbuds", state: "pass", detail: "None connected." };
   const deskClear = desk.clearSince !== null && now - desk.clearSince >= 2_000;
-  const deskLabel: Record<string, string> = { "cell phone": "a phone", laptop: "another screen", tv: "another screen", book: "a book or notes" };
-  const deskCheck: Check = !acquired || !objectDetector
-    ? { label: "Desk check", state: "pending", detail: "Checked once your camera is on." }
-    : desk.seen.length > 0
-      ? { label: "Desk check", state: "fail", detail: `The camera can see ${[...new Set(desk.seen.map((l) => deskLabel[l] ?? l))].join(" and ")}. Put it away, out of reach.` }
-      : deskClear
-        ? { label: "Desk check", state: "pass", detail: "No phone, other screen or notes in view." }
-        : { label: "Desk check", state: "running", detail: "Looking for phones, other screens and notes…" };
-  const calibrationCheck: Check = { label: "Calibration", state: calibration.state, detail: calibration.message };
+  const deskLabels = [...new Set(desk.seen.map((o) => o.label))];
+  const deskCheck: Check =
+    !acquired || !objectDetector
+      ? { label: "Clear desk", state: "pending", detail: "Checked once your camera is on.", todo: TURN_ON }
+      : deskLabels.length > 0
+        ? {
+            label: "Clear desk",
+            state: "fail",
+            detail: `The camera can see ${joinAnd([...new Set(deskLabels.map((l) => DESK_ARTICLE[l] ?? l))])}. Put it away, out of reach.`,
+            todo: "Clear your desk",
+          }
+        : deskClear
+          ? { label: "Clear desk", state: "pass", detail: "No phone, other screen or notes in view." }
+          : { label: "Clear desk", state: "running", detail: "Looking for phones, other screens and notes…", todo: "Checking your desk…" };
+  const pct = Math.round(calibration.progress * 100);
+  const faceCheck: Check = !acquired
+    ? { label: "Face scan", state: "pending", detail: "Done once your camera is on.", todo: TURN_ON }
+    : calibration.state === "pass"
+      ? { label: "Face scan", state: "pass", detail: "Your normal sitting position is saved." }
+      : calibration.state === "running"
+        ? { label: "Face scan", state: "running", detail: `Scanning… ${pct}%`, todo: "Hold still while we scan your face" }
+        : calibration.state === "fail"
+          ? { label: "Face scan", state: "fail", detail: calibration.message, todo: "Try the face scan again" }
+          : { label: "Face scan", state: "pending", detail: "Press Start face scan under your camera.", todo: "Scan your face" };
 
-  const checks = [...env, cameraCheck, micCheck, headsetCheck, modelCheck, deskCheck, calibrationCheck];
-  const ready = checks.every((c) => c.state === "pass" || c.state === "warn");
-
-  const passed = checks.filter((c) => c.state === "pass" || c.state === "warn").length;
-  const failed = checks.some((c) => c.state === "fail");
+  const groups = [
+    { id: "computer", title: "This computer", checks: [...env, modelCheck] },
+    { id: "media", title: "Camera and sound", checks: [cameraCheck, micCheck, headsetCheck] },
+    { id: "you", title: "You and your desk", checks: [deskCheck, faceCheck] },
+  ];
+  const checks = groups.flatMap((g) => g.checks);
+  const remaining = checks.filter((c) => !isDone(c));
+  const ready = remaining.length === 0;
+  const passed = checks.length - remaining.length;
+  const failed = remaining.some((c) => c.state === "fail");
+  // Fix problems first, then do the next thing that needs you, then wait for what's still checking.
+  const next = remaining.find((c) => c.state === "fail") ?? remaining.find((c) => c.state === "pending") ?? remaining[0];
   const canCalibrate = !!acquired && !!landmarker && !virtual && calibration.state !== "running";
+
+  const scanning = calibration.state === "running";
+  const scanned = calibration.state === "pass";
+  const overlay: { tone: "ok" | "warn" | "plain"; text: string } = scanning
+    ? calibration.message === SCAN_HOLD
+      ? { tone: "plain", text: `Hold still… ${pct}%` }
+      : { tone: "warn", text: calibration.message }
+    : scanned
+      ? { tone: "ok", text: "Face scan done" }
+      : !landmarker
+        ? { tone: "plain", text: "Getting face detection ready…" }
+        : hint
+          ? { tone: hint.ok ? "ok" : "warn", text: hint.text }
+          : { tone: "plain", text: "Fit your face inside the oval." };
+
+  const view = acquired ? previewMapping(acquired.video) : null;
+  const deskNames = [...new Set(deskLabels.map((l) => DESK_NAME[l] ?? l))];
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
@@ -360,37 +628,140 @@ export function SystemCheck({
       </div>
 
       <div className="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
-        <section className="animate-enter space-y-3">
-          {acquired ? (
-            <div className="overflow-hidden rounded-[20px] bg-surface shadow-[var(--shadow-md)] ring-1 ring-line">
+        <section className="animate-enter" aria-label="Camera">
+          {acquired && view ? (
+            <div className="overflow-hidden rounded-[22px] bg-surface shadow-[var(--shadow-md)] ring-1 ring-line">
               <CameraPreview stream={acquired.media.stream} className="">
-                <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div
-                    className={cx(
-                      "h-[62%] w-[38%] rounded-[50%] border-2 transition-colors duration-200",
-                      calibration.state === "pass" ? "border-[#34c759]" : calibration.state === "running" ? "border-white" : "border-dashed border-white/60",
-                    )}
-                  />
-                </div>
+                <FaceGuide state={calibration.state} progress={calibration.progress} aligned={coaching && !!hint?.ok} />
+
+                {/* Outline what the desk check is objecting to, right where the candidate can see it. */}
+                {desk.seen.map((o, i) =>
+                  o.box ? (
+                    <div
+                      key={`${o.label}-${i}`}
+                      aria-hidden
+                      className="pointer-events-none absolute rounded-xl border-2 border-danger bg-danger/10"
+                      style={{
+                        left: `${Math.max(0, view.x(o.box.x + o.box.width)) * 100}%`,
+                        top: `${Math.max(0, view.y(o.box.y)) * 100}%`,
+                        width: `${view.w(o.box.width) * 100}%`,
+                        height: `${view.h(o.box.height) * 100}%`,
+                      }}
+                    >
+                      <span className="absolute top-1 left-1 rounded-full bg-danger px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white">
+                        {capitalise(DESK_NAME[o.label] ?? o.label)}
+                      </span>
+                    </div>
+                  ) : null,
+                )}
+                {deskNames.length > 0 && (
+                  <p
+                    role="alert"
+                    className="animate-pop absolute inset-x-0 top-3 mx-auto flex w-fit max-w-[92%] items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[13px] font-semibold text-white shadow-[var(--shadow-md)]"
+                  >
+                    <WarningIcon size={15} />
+                    {capitalise(joinAnd(deskNames))} in view · put {deskNames.length > 1 ? "them" : "it"} away
+                  </p>
+                )}
+
+                {scanned && (
+                  <span className="animate-pop absolute top-[19%] left-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-ok-vivid text-white shadow-[var(--shadow-md)]">
+                    <CheckIcon size={20} strokeWidth={2.8} />
+                  </span>
+                )}
+
                 <p
-                  className="absolute inset-x-0 bottom-3 mx-auto w-fit max-w-[90%] rounded-full bg-black/55 px-3 py-1.5 text-center text-[12px] font-medium text-white backdrop-blur"
+                  className="absolute inset-x-0 bottom-3 mx-auto flex w-fit max-w-[92%] items-center gap-2 rounded-full bg-black/60 px-3.5 py-1.5 text-center text-[13px] font-medium tracking-[0.005em] text-white backdrop-blur-md"
                   aria-live="polite"
                 >
-                  {calibration.state === "pass" ? "Calibrated" : calibration.message}
+                  {overlay.tone !== "plain" && (
+                    <span aria-hidden className={cx("size-2 shrink-0 rounded-full", overlay.tone === "ok" ? "bg-ok-vivid" : "bg-warn-vivid")} />
+                  )}
+                  {overlay.text}
                 </p>
-                {calibration.state === "running" && (
-                  <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
-                    <div className="h-full bg-white transition-[width] duration-150" style={{ width: `${Math.round(calibration.progress * 100)}%` }} />
-                  </div>
-                )}
               </CameraPreview>
-              <div className="space-y-4 px-4 py-4 sm:px-5">
-                <div className="flex items-center gap-3">
-                  <MicIcon size={17} className="shrink-0 text-muted" />
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}>
-                    <div className="h-full rounded-full bg-[#34c759] transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
+
+              {/* Face scan: right under the picture it's about. */}
+              <div className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <span
+                    className={cx(
+                      "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+                      scanned ? "bg-ok-soft text-ok" : calibration.state === "fail" ? "bg-danger-soft text-danger" : "bg-accent-soft text-accent",
+                    )}
+                  >
+                    {scanned ? <CheckIcon size={20} strokeWidth={2.4} /> : <FaceScanIcon size={22} />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold tracking-[-0.012em]">
+                      {scanned ? "Face scan done" : scanning ? "Scanning your face" : calibration.state === "fail" ? "The scan didn't finish" : "Scan your face"}
+                    </p>
+                    {scanned ? (
+                      <p className="mt-0.5 text-[13px] leading-snug text-muted text-pretty">
+                        Your normal sitting position is saved. Try to stay roughly like this during the exam.
+                      </p>
+                    ) : scanning ? (
+                      <p className="mt-0.5 text-[13px] leading-snug text-muted text-pretty">{calibration.message}</p>
+                    ) : calibration.state === "fail" ? (
+                      <p className="mt-0.5 text-[13px] leading-snug text-danger text-pretty">{calibration.message}</p>
+                    ) : (
+                      <>
+                        <p className="mt-0.5 text-[13px] leading-snug text-foreground text-pretty">
+                          Sit as you will for the exam, fit your face inside the oval and look at the middle of the screen.
+                        </p>
+                        <p className="mt-1 text-[12px] leading-snug text-muted text-pretty">
+                          Takes a few seconds. It saves how you normally sit, so small natural movements aren&apos;t flagged as looking away.
+                        </p>
+                      </>
+                    )}
                   </div>
-                  <span className="w-20 text-right text-[12px] text-muted">Say something</span>
+                </div>
+                {scanned ? (
+                  <Button variant="secondary" className="w-full sm:w-auto" onClick={() => void runCalibration()} disabled={!canCalibrate}>
+                    Scan again
+                  </Button>
+                ) : (
+                  <Button className="w-full disabled:opacity-100 sm:w-auto" onClick={() => void runCalibration()} disabled={!canCalibrate}>
+                    {scanning ? (
+                      <>
+                        <Spinner /> <span className="tabular-nums">Scanning {pct}%</span>
+                      </>
+                    ) : !landmarker ? (
+                      <>
+                        <Spinner /> Getting ready…
+                      </>
+                    ) : (
+                      <>
+                        <FaceScanIcon size={18} /> {calibration.state === "fail" ? "Try again" : "Start face scan"}
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
+
+              <div className="space-y-4 border-t border-line px-5 py-4">
+                <div className="flex items-center gap-3">
+                  <span
+                    className={cx(
+                      "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+                      heard ? "bg-ok-soft text-ok" : "bg-surface-2 text-muted",
+                    )}
+                  >
+                    <MicIcon size={16} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-medium">{heard ? "We can hear you" : "Say a few words to test your microphone"}</p>
+                    <div
+                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3"
+                      role="meter"
+                      aria-label="Microphone level"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(level * 100)}
+                    >
+                      <div className="h-full rounded-full bg-ok-vivid transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
+                    </div>
+                  </div>
                 </div>
                 {devices && (
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -399,7 +770,7 @@ export function SystemCheck({
                       <Select
                         value={acquired.media.camera.getSettings().deviceId ?? ""}
                         onChange={(e) => void enableMedia(e.target.value, acquired.media.microphone?.getSettings().deviceId)}
-                        disabled={mediaBusy || calibration.state === "running"}
+                        disabled={mediaBusy || scanning}
                       >
                         {devices.cameras.map((d) => (
                           <option key={d.id} value={d.id}>
@@ -413,7 +784,7 @@ export function SystemCheck({
                       <Select
                         value={acquired.media.microphone?.getSettings().deviceId ?? ""}
                         onChange={(e) => void enableMedia(acquired.media.camera.getSettings().deviceId, e.target.value)}
-                        disabled={mediaBusy || calibration.state === "running"}
+                        disabled={mediaBusy || scanning}
                       >
                         {devices.microphones.map((d) => (
                           <option key={d.id} value={d.id}>
@@ -427,8 +798,8 @@ export function SystemCheck({
               </div>
             </div>
           ) : (
-            <div className="flex aspect-[4/3] flex-col items-center justify-center gap-4 rounded-[20px] bg-surface p-6 text-center shadow-[var(--shadow-sm)] ring-1 ring-line">
-              <span className="flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">
+            <div className="flex aspect-[4/3] flex-col items-center justify-center gap-4 rounded-[22px] bg-surface p-6 text-center shadow-[var(--shadow-sm)] ring-1 ring-line">
+              <span className="flex size-14 items-center justify-center rounded-full bg-accent-soft text-accent">
                 <CameraIcon size={26} />
               </span>
               <div>
@@ -438,55 +809,58 @@ export function SystemCheck({
                 </p>
               </div>
               <Button onClick={() => void enableMedia()} disabled={mediaBusy}>
-                {mediaBusy && <Spinner />} Allow camera and microphone
+                {mediaBusy && <Spinner />} {mediaError ? "Try again" : "Allow camera and microphone"}
               </Button>
+              {mediaError && <Notice className="max-w-sm text-left">{mediaError}</Notice>}
+              <ol className="mt-3 grid w-full max-w-sm grid-cols-3 gap-2 border-t border-line pt-5 text-[12px] text-muted" aria-label="What happens next">
+                {["Turn on camera", "Clear your desk", "Scan your face"].map((s, i) => (
+                  <li key={s} className="flex flex-col items-center gap-1.5">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-surface-3 text-[12px] font-semibold text-foreground tabular-nums">
+                      {i + 1}
+                    </span>
+                    {s}
+                  </li>
+                ))}
+              </ol>
             </div>
           )}
         </section>
 
-        <section className="animate-enter space-y-4" style={{ animationDelay: "60ms" }}>
+        <section className="animate-enter space-y-4" style={{ animationDelay: "60ms" }} aria-label="Setup checks">
           <div className="overflow-hidden rounded-[20px] bg-surface shadow-[var(--shadow-sm)] ring-1 ring-line">
-            <div className="px-5 pt-4 pb-3">
+            <div className="px-5 pt-4 pb-4">
               <div className="flex items-baseline justify-between gap-3">
-                <h2 className="text-[15px] font-semibold">
-                  {passed} of {checks.length} ready
-                </h2>
+                <p className="text-eyebrow text-muted">{ready ? "All checks passed" : next?.state === "running" ? "Please wait" : "Next step"}</p>
                 <button type="button" className="focus-ring rounded text-[13px] text-accent hover:underline" onClick={() => setEnv(environmentChecks())}>
                   Check again
                 </button>
               </div>
-              <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-surface-3">
-                <div
-                  className={cx("h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)]", failed ? "bg-danger" : passed === checks.length ? "bg-ok" : "bg-accent")}
-                  style={{ width: `${(passed / checks.length) * 100}%` }}
-                />
+              <h2 className={cx("mt-1 text-headline text-pretty", ready && "text-ok")} aria-live="polite">
+                {ready ? "You're ready to start" : (next?.todo ?? next?.label)}
+              </h2>
+              <div className="mt-3 flex items-center gap-3">
+                <div className="h-1 flex-1 overflow-hidden rounded-full bg-surface-3">
+                  <div
+                    className={cx("h-full rounded-full transition-[width] duration-300 ease-[var(--ease-out)]", failed ? "bg-danger" : ready ? "bg-ok" : "bg-accent")}
+                    style={{ width: `${(passed / checks.length) * 100}%` }}
+                  />
+                </div>
+                <span className="text-[12px] text-muted tabular-nums">
+                  {passed} of {checks.length}
+                </span>
               </div>
             </div>
             <ul className="divide-y divide-line border-t border-line">
-              {checks.map((c) => {
-                const isCalibration = c === calibrationCheck;
+              {groups.map((g) => {
+                const open = openGroups[g.id] ?? groupSummary(g.checks).state !== "pass";
                 return (
-                  <li key={c.label} className="flex items-start gap-3 px-5 py-3">
-                    <span className="mt-px">
-                      <StateIcon state={c.state} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[14px] font-medium">{c.label}</p>
-                      <p className={cx("mt-0.5 text-[13px] text-pretty break-words", c.state === "fail" ? "text-danger" : "text-muted")}>{c.detail}</p>
-                    </div>
-                    {isCalibration && (
-                      <Button
-                        size="sm"
-                        variant={calibration.state === "pass" ? "secondary" : "primary"}
-                        className="shrink-0"
-                        onClick={() => void runCalibration()}
-                        disabled={!canCalibrate}
-                      >
-                        {calibration.state === "running" && <Spinner />}
-                        {calibration.state === "pass" ? "Redo" : calibration.state === "fail" ? "Try again" : "Calibrate"}
-                      </Button>
-                    )}
-                  </li>
+                  <CheckGroup
+                    key={g.id}
+                    title={g.title}
+                    checks={g.checks}
+                    open={open}
+                    onToggle={() => setOpenGroups((o) => ({ ...o, [g.id]: !open }))}
+                  />
                 );
               })}
             </ul>
@@ -509,7 +883,9 @@ export function SystemCheck({
             <Button size="lg" className="mt-4 w-full" onClick={() => void start()} disabled={!ready || starting}>
               {starting ? <Spinner /> : <ExpandIcon size={18} />} {starting ? "Opening exam…" : "Start exam"}
             </Button>
-            {!ready && !starting && <p className="mt-2.5 text-center text-[12px] text-muted">Finish every check above to start.</p>}
+            {!ready && !starting && (
+              <p className="mt-2.5 text-center text-[12px] text-muted text-pretty">Still to do: {remaining.map((c) => c.label).join(", ")}</p>
+            )}
             {startError && <Notice className="mt-3">{startError}</Notice>}
           </div>
         </section>
