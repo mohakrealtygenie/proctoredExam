@@ -10,7 +10,7 @@ import { collectClientInfo, stopMedia, type AcquiredMedia } from "@/lib/proctor/
 import type { Baseline } from "@/lib/proctor/client/vision";
 import type { EndReason, SessionBootstrap } from "@/lib/proctor/protocol";
 
-import { ApiError, api, errorMessage, useSessionUser } from "../api";
+import { ApiError, NETWORK_ERROR, api, errorMessage, useSessionUser } from "../api";
 import { AppHeader } from "../app-header";
 import { LoadingScreen, Notice } from "../ui";
 import { ExamRoom } from "./exam-room";
@@ -34,6 +34,14 @@ type Phase =
   | { name: "exam"; exam: StudentExam; boot: SessionBootstrap; engine: ProctorEngine; ready: ReadyMedia }
   | { name: "finished"; exam: StudentExam; status: EngineStatus; reason: EndReason | null; endedAt: number };
 
+/** Waits between retries of a start that got no response at all. */
+const START_RETRY_DELAYS_MS = [800, 2_000];
+
+function randomKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 export default function ExamApp({ code }: { code: string }) {
   const { user } = useSessionUser();
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
@@ -56,11 +64,19 @@ export default function ExamApp({ code }: { code: string }) {
 
   async function startExam(exam: StudentExam, ready: ReadyMedia): Promise<void> {
     let boot: SessionBootstrap;
+    // The same key on every retry, so a start whose response was lost returns that attempt instead of spending another.
+    const startKey = randomKey();
+    const body = { action: "start", examCode: exam.code, startKey, client: collectClientInfo(ready.media) };
     try {
-      boot = await api<SessionBootstrap>("/api/proctor/session", {
-        method: "POST",
-        json: { action: "start", examCode: exam.code, client: collectClientInfo(ready.media) },
-      });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          boot = await api<SessionBootstrap>("/api/proctor/session", { method: "POST", json: body });
+          break;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === NETWORK_ERROR) || attempt >= START_RETRY_DELAYS_MS.length) throw e;
+          await new Promise((r) => setTimeout(r, START_RETRY_DELAYS_MS[attempt]));
+        }
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === "no_access") {
         setPhase({ name: "intro", exam: { ...exam, availability: "no_access", attemptsAllowed: 0 } });

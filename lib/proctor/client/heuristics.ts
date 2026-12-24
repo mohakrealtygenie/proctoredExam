@@ -151,3 +151,42 @@ export function classifyShortcut(k: KeyPress, mac: boolean): BlockedKey | null {
   if (key === "f7" || key === "f10" || (k.altKey && (letter === "f" || letter === "e"))) return block("SHORTCUT_BLOCKED", "browser-menu");
   return null;
 }
+
+// ── People in view ──────────────────────────────────────────────────────────
+
+/** Box in normalised (0..1) camera-frame coordinates. */
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface Detected {
+  label: string;
+  box?: Box;
+}
+
+/**
+ * People seen besides the candidate. The candidate is the largest person in
+ * frame (nearest the camera); a box mostly inside theirs is part of them (an
+ * arm, or the upper body found twice), not someone else.
+ */
+export function otherPeople<T extends Detected>(seen: T[]): T[] {
+  const people = seen.filter((o) => o.label === "person").sort((a, b) => area(b.box) - area(a.box));
+  const [candidate, ...rest] = people;
+  if (!candidate) return [];
+  const main = candidate.box;
+  if (!main) return rest;
+  return rest.filter((o) => !o.box || overlap(o.box, main) / Math.max(area(o.box), 1e-6) < 0.6);
+}
+
+function area(b: Box | undefined): number {
+  return b ? b.width * b.height : 0;
+}
+
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}

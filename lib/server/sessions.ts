@@ -57,6 +57,7 @@ export interface SessionRow {
   flag_count: number;
   question_order: string[];
   option_order: Record<string, string[]>;
+  client_info: { startKey?: unknown } | null;
 }
 
 interface RequestMeta {
@@ -65,6 +66,9 @@ interface RequestMeta {
 }
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
+const START_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+/** How long after a start its page may retry it and get the same attempt back. */
+const START_RETRY_WINDOW_MS = 2 * 60_000;
 const OPTION_KEY = /^[A-H]$/;
 
 // ── Cookie binding ──────────────────────────────────────────────────────────
@@ -321,6 +325,9 @@ export async function startSession(
   const code = typeof body.examCode === "string" ? body.examCode.trim().toUpperCase() : "";
   if (!EXAM_CODE_RE.test(code)) throw new HttpError(404, "unknown_exam", "No exam exists with that code.");
   const client = parseClientInfo(body.client);
+  // Random per click of "Start exam": lets the page retry a start whose response was lost
+  // without ending (and spending) the attempt that request already created.
+  const startKey = typeof body.startKey === "string" && START_KEY_RE.test(body.startKey) ? body.startKey : null;
   await sweepStaleSessions();
 
   const result = await tx<{ ok: { bootstrap: SessionBootstrap; endsAt: number } } | { refused: HttpError }>(async (db) => {
@@ -342,6 +349,14 @@ export async function startSession(
       "SELECT * FROM proctor.sessions WHERE exam_id = $1 AND user_id = $2 AND status = 'active' FOR UPDATE",
       [exam.id, user.id],
     );
+    // A retry of this same start: the page never received the first response, so nothing has run yet.
+    const retried = startKey
+      ? open.find(
+          (s) =>
+            s.client_info?.startKey === startKey && Number(s.last_seq) === 0 && now - s.started_at.getTime() < START_RETRY_WINDOW_MS,
+        )
+      : undefined;
+    if (retried) return { ok: { bootstrap: await bootstrapFor(db, retried, exam, user), endsAt: retried.ends_at.getTime() } };
     for (const s of open) await closeAttempt(db, s, "page_left", now, { detectedBy: "restart" });
     try {
       return { ok: await createAttempt(db, exam, now) };
@@ -397,7 +412,7 @@ export async function startSession(
         JSON.stringify(optionOrder),
         meta.ip,
         meta.userAgent.slice(0, 512),
-        JSON.stringify(client),
+        JSON.stringify(startKey ? { ...client, startKey } : client),
       ],
     );
     const session = rows[0]!;

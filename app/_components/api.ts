@@ -22,16 +22,30 @@ export function redirectToLogin(): void {
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 }
 
+/** The request never got a response: offline, a dropped connection, or blocked by an extension. */
+export const NETWORK_ERROR = "network";
+
 /** Same-origin JSON fetch. Throws ApiError with the server's message. */
 export async function api<T>(url: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, headers, ...rest } = init;
-  const res = await fetch(url, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...rest,
-    headers: json !== undefined ? { "content-type": "application/json", ...headers } : headers,
-    body: json !== undefined ? JSON.stringify(json) : rest.body,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...rest,
+      headers: json !== undefined ? { "content-type": "application/json", ...headers } : headers,
+      body: json !== undefined ? JSON.stringify(json) : rest.body,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    // fetch only rejects when no response arrived; "Failed to fetch" tells the candidate nothing.
+    throw new ApiError(
+      0,
+      NETWORK_ERROR,
+      "Couldn't reach the exam server. Check your internet connection and try again. If you use an ad blocker or Brave Shields, turn it off for this site.",
+    );
+  }
   const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   if (!res.ok) {
     if (res.status === 401 && body?.error === "unauthenticated") redirectToLogin();

@@ -114,6 +114,16 @@ export const EVENT_CATALOG = {
     category: "face",
     candidateWarning: "More than one person detected. Only you may be in view.",
   },
+  PERSON_IN_BACKGROUND: {
+    label: "Another person in the room",
+    description:
+      "Someone besides the candidate was seen in the camera image, for example sitting or standing behind them, even when their face was too far or turned away to be counted.",
+    severity: "critical",
+    weight: 15,
+    source: "client",
+    category: "face",
+    candidateWarning: "Someone else is in view. Only you may be in the room.",
+  },
   HEAD_TURNED: {
     label: "Looking away",
     description: "Head turned sideways away from the screen.",

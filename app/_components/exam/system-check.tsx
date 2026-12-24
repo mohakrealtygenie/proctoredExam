@@ -25,7 +25,7 @@ import {
   type AcquiredMedia,
   type DeviceLists,
 } from "@/lib/proctor/client/media";
-import { detectObjects, headsetDevices, loadObjectDetector, type SeenObject } from "@/lib/proctor/client/gadget-monitor";
+import { detectObjects, headsetDevices, loadObjectDetector, otherPeople, type SeenObject } from "@/lib/proctor/client/gadget-monitor";
 import { boundingBox, calibrate, detect, faceMetrics, loadFaceLandmarker, type Baseline } from "@/lib/proctor/client/vision";
 import { TIMING } from "@/lib/proctor/protocol";
 
@@ -313,6 +313,9 @@ const DESK_ARTICLE: Record<string, string> = { "cell phone": "a phone", laptop: 
 /** For the camera overlay: "Phone in view". */
 const DESK_NAME: Record<string, string> = { "cell phone": "phone", laptop: "another screen", tv: "another screen", book: "book or notes" };
 
+/** How long the view must stay clear before a desk or room check passes. */
+const CLEAR_FOR_MS = 2_000;
+
 function joinAnd(items: string[]): string {
   return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
@@ -338,7 +341,13 @@ export function SystemCheck({
   const [objectDetector, setObjectDetector] = useState<ObjectDetector | null>(null);
   const [objectError, setObjectError] = useState<string | null>(null);
   const [headsets, setHeadsets] = useState<string[] | null>(null);
-  const [desk, setDesk] = useState<{ clearSince: number | null; seen: SeenObject[] }>({ clearSince: null, seen: [] });
+  // What the object detector sees: things on the desk, and people besides the candidate.
+  const [scene, setScene] = useState<{ items: SeenObject[]; people: SeenObject[]; itemsClearSince: number | null; peopleClearSince: number | null }>({
+    items: [],
+    people: [],
+    itemsClearSince: null,
+    peopleClearSince: null,
+  });
   const [now, setNow] = useState(() => Date.now());
   const [acquired, setAcquired] = useState<Acquired | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -408,7 +417,7 @@ export function SystemCheck({
     };
   }, [acquired]);
 
-  // Desk scan: no phone, second screen or notes in view.
+  // Desk and room scan: no phone, second screen or notes in view, and nobody besides the candidate.
   useEffect(() => {
     if (!acquired || !objectDetector) return;
     const id = window.setInterval(() => {
@@ -418,9 +427,16 @@ export function SystemCheck({
       } catch {
         seen = [];
       }
+      const items = seen.filter((o) => o.label !== "person");
+      const people = otherPeople(seen);
       const at = Date.now();
       setNow(at);
-      setDesk((d) => (seen.length > 0 ? { clearSince: null, seen } : { clearSince: d.clearSince ?? at, seen: [] }));
+      setScene((d) => ({
+        items,
+        people,
+        itemsClearSince: items.length > 0 ? null : (d.itemsClearSince ?? at),
+        peopleClearSince: people.length > 0 ? null : (d.peopleClearSince ?? at),
+      }));
     }, 800);
     return () => window.clearInterval(id);
   }, [acquired, objectDetector]);
@@ -549,8 +565,8 @@ export function SystemCheck({
             todo: "Disconnect your headphones or earbuds",
           }
         : { label: "Headphones and earbuds", state: "pass", detail: "None connected." };
-  const deskClear = desk.clearSince !== null && now - desk.clearSince >= 2_000;
-  const deskLabels = [...new Set(desk.seen.map((o) => o.label))];
+  const deskClear = scene.itemsClearSince !== null && now - scene.itemsClearSince >= CLEAR_FOR_MS;
+  const deskLabels = [...new Set(scene.items.map((o) => o.label))];
   const deskCheck: Check =
     !acquired || !objectDetector
       ? { label: "Clear desk", state: "pending", detail: "Checked once your camera is on.", todo: TURN_ON }
@@ -564,6 +580,20 @@ export function SystemCheck({
         : deskClear
           ? { label: "Clear desk", state: "pass", detail: "No phone, other screen or notes in view." }
           : { label: "Clear desk", state: "running", detail: "Looking for phones, other screens and notes…", todo: "Checking your desk…" };
+  const roomClear = scene.peopleClearSince !== null && now - scene.peopleClearSince >= CLEAR_FOR_MS;
+  const roomCheck: Check =
+    !acquired || !objectDetector
+      ? { label: "Only you in view", state: "pending", detail: "Checked once your camera is on.", todo: TURN_ON }
+      : scene.people.length > 0
+        ? {
+            label: "Only you in view",
+            state: "fail",
+            detail: "The camera can see someone else. Ask them to leave the room, or turn so that no one is behind you.",
+            todo: "Make sure no one else is in view",
+          }
+        : roomClear
+          ? { label: "Only you in view", state: "pass", detail: "No one else is in view." }
+          : { label: "Only you in view", state: "running", detail: "Looking for other people in the room…", todo: "Checking the room…" };
   const pct = Math.round(calibration.progress * 100);
   const faceCheck: Check = !acquired
     ? { label: "Face scan", state: "pending", detail: "Done once your camera is on.", todo: TURN_ON }
@@ -578,7 +608,7 @@ export function SystemCheck({
   const groups = [
     { id: "computer", title: "This computer", checks: [...env, modelCheck] },
     { id: "media", title: "Camera and sound", checks: [cameraCheck, micCheck, headsetCheck] },
-    { id: "you", title: "You and your desk", checks: [deskCheck, faceCheck] },
+    { id: "you", title: "You and your desk", checks: [roomCheck, deskCheck, faceCheck] },
   ];
   const checks = groups.flatMap((g) => g.checks);
   const remaining = checks.filter((c) => !isDone(c));
@@ -634,8 +664,8 @@ export function SystemCheck({
               <CameraPreview stream={acquired.media.stream} className="">
                 <FaceGuide state={calibration.state} progress={calibration.progress} aligned={coaching && !!hint?.ok} />
 
-                {/* Outline what the desk check is objecting to, right where the candidate can see it. */}
-                {desk.seen.map((o, i) =>
+                {/* Outline what the desk and room checks object to, right where the candidate can see it. */}
+                {[...scene.people, ...scene.items].map((o, i) =>
                   o.box ? (
                     <div
                       key={`${o.label}-${i}`}
@@ -649,19 +679,26 @@ export function SystemCheck({
                       }}
                     >
                       <span className="absolute top-1 left-1 rounded-full bg-danger px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white">
-                        {capitalise(DESK_NAME[o.label] ?? o.label)}
+                        {o.label === "person" ? "Someone else" : capitalise(DESK_NAME[o.label] ?? o.label)}
                       </span>
                     </div>
                   ) : null,
                 )}
-                {deskNames.length > 0 && (
-                  <p
-                    role="alert"
-                    className="animate-pop absolute inset-x-0 top-3 mx-auto flex w-fit max-w-[92%] items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[13px] font-semibold text-white shadow-[var(--shadow-md)]"
-                  >
-                    <WarningIcon size={15} />
-                    {capitalise(joinAnd(deskNames))} in view · put {deskNames.length > 1 ? "them" : "it"} away
-                  </p>
+                {(scene.people.length > 0 || deskNames.length > 0) && (
+                  <div className="absolute inset-x-0 top-3 flex flex-col items-center gap-1.5 px-3">
+                    {scene.people.length > 0 && (
+                      <p role="alert" className="animate-pop flex max-w-full items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[13px] font-semibold text-white shadow-[var(--shadow-md)]">
+                        <WarningIcon size={15} />
+                        Someone else is in view · only you may be in the room
+                      </p>
+                    )}
+                    {deskNames.length > 0 && (
+                      <p role="alert" className="animate-pop flex max-w-full items-center gap-1.5 rounded-full bg-danger px-3 py-1.5 text-[13px] font-semibold text-white shadow-[var(--shadow-md)]">
+                        <WarningIcon size={15} />
+                        {capitalise(joinAnd(deskNames))} in view · put {deskNames.length > 1 ? "them" : "it"} away
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 {scanned && (
@@ -813,7 +850,7 @@ export function SystemCheck({
               </Button>
               {mediaError && <Notice className="max-w-sm text-left">{mediaError}</Notice>}
               <ol className="mt-3 grid w-full max-w-sm grid-cols-3 gap-2 border-t border-line pt-5 text-[12px] text-muted" aria-label="What happens next">
-                {["Turn on camera", "Clear your desk", "Scan your face"].map((s, i) => (
+                {["Turn on camera", "Clear the room and desk", "Scan your face"].map((s, i) => (
                   <li key={s} className="flex flex-col items-center gap-1.5">
                     <span className="flex size-6 items-center justify-center rounded-full bg-surface-3 text-[12px] font-semibold text-foreground tabular-nums">
                       {i + 1}

@@ -2,12 +2,18 @@ import type { ObjectDetector } from "@mediapipe/tasks-vision";
 
 import type { EventType } from "../catalog";
 import type { Emit } from "./face-monitor";
+import { otherPeople } from "./heuristics";
 import { Sustained } from "./sustained";
+
+export { otherPeople };
 
 /**
  * Looks for gadgets during the exam:
  *  - phones, tablets/laptops/monitors and books or notes in the camera image,
- *    using MediaPipe's object detector (COCO classes) on this device, and
+ *    using MediaPipe's object detector (COCO classes) on this device,
+ *  - other people in the room: the face model only finds faces near the
+ *    camera, but the object detector's "person" class sees whole bodies at
+ *    any distance and angle, so someone sitting behind the candidate counts, and
  *  - headphones, earbuds and headsets from the connected audio devices.
  *
  * Small in-ear earbuds can't be seen reliably by a camera model, so audio
@@ -33,8 +39,8 @@ export function loadObjectDetector(): Promise<ObjectDetector> {
         baseOptions: { modelAssetPath: OBJECT_MODEL_PATH, delegate: "CPU" },
         runningMode: "VIDEO",
         scoreThreshold: 0.3,
-        maxResults: 8,
-        categoryAllowlist: [...PHONE, ...SCREEN, ...NOTES],
+        maxResults: 12,
+        categoryAllowlist: [...PHONE, ...SCREEN, ...NOTES, ...PEOPLE],
       });
     })();
     detectorPromise.catch(() => {
@@ -47,9 +53,10 @@ export function loadObjectDetector(): Promise<ObjectDetector> {
 const PHONE = ["cell phone", "remote"];
 const SCREEN = ["laptop", "tv"];
 const NOTES = ["book"];
+const PEOPLE = ["person"];
 
 /** Minimum confidence per class; "remote" is mostly a phone held at an angle, so it needs more. */
-const MIN_SCORE: Record<string, number> = { "cell phone": 0.35, remote: 0.5, laptop: 0.5, tv: 0.5, book: 0.45 };
+const MIN_SCORE: Record<string, number> = { "cell phone": 0.35, remote: 0.5, laptop: 0.5, tv: 0.5, book: 0.45, person: 0.5 };
 
 export interface SeenObject {
   label: string;
@@ -113,6 +120,7 @@ export class GadgetMonitor {
   private readonly phone: Sustained<Detail>;
   private readonly screen: Sustained<Detail>;
   private readonly notes: Sustained<Detail>;
+  private readonly people: Sustained<Detail>;
   private readonly headset: Sustained<Detail>;
   private lastError = 0;
 
@@ -135,6 +143,8 @@ export class GadgetMonitor {
     this.phone = track("PHONE_DETECTED", 1_200, 3_000);
     this.screen = track("SCREEN_DEVICE_DETECTED", 2_500, 3_000);
     this.notes = track("NOTES_DETECTED", 3_000, 3_000);
+    // Someone has to stay in view ~2 s, so a person walking past the doorway isn't flagged.
+    this.people = track("PERSON_IN_BACKGROUND", 2_000, 3_000);
     this.headset = track("HEADSET_CONNECTED", 0, 0);
   }
 
@@ -156,6 +166,7 @@ export class GadgetMonitor {
     this.phone.flush(now);
     this.screen.flush(now);
     this.notes.flush(now);
+    this.people.flush(now);
     this.headset.flush(now);
   }
 
@@ -182,6 +193,14 @@ export class GadgetMonitor {
       this.phone.update(!!phone, now, phone ?? undefined);
       this.screen.update(!!screen, now, screen ?? undefined);
       this.notes.update(!!notes, now, notes ?? undefined);
+      const others = otherPeople(seen);
+      this.people.update(
+        others.length > 0,
+        now,
+        others.length > 0
+          ? { people: others.length + 1, confidence: Math.round(Math.max(...others.map((o) => o.score)) * 100) / 100 }
+          : undefined,
+      );
     } catch (error) {
       if (Date.now() - this.lastError > 30_000) {
         this.lastError = Date.now();

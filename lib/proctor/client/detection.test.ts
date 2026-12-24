@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyRenderer, classifyShortcut, dockedDevtoolsSuspected, type KeyPress } from "./heuristics.ts";
+import { classifyRenderer, classifyShortcut, dockedDevtoolsSuspected, otherPeople, type KeyPress } from "./heuristics.ts";
 import { Sustained } from "./sustained.ts";
 
 function recorder(minMs: number, clearMs: number, graceMs: number) {
@@ -97,4 +97,29 @@ test("virtual machines are recognised from the graphics driver", () => {
   assert.equal(classifyRenderer("ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"), null);
   assert.equal(classifyRenderer("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0)"), null);
   assert.equal(classifyRenderer(null), null);
+});
+
+// ── People in view ──────────────────────────────────────────────────────────
+
+const person = (x: number, y: number, width: number, height: number) => ({ label: "person", box: { x, y, width, height } });
+
+test("the candidate alone is not someone else", () => {
+  assert.deepEqual(otherPeople([person(0.25, 0.2, 0.5, 0.8)]), []);
+  assert.deepEqual(otherPeople([]), []);
+});
+
+test("a person behind the candidate is reported, even small and off to the side", () => {
+  const candidate = person(0.3, 0.2, 0.45, 0.8);
+  const behind = person(0.02, 0.25, 0.16, 0.45);
+  assert.deepEqual(otherPeople([behind, candidate]), [behind]);
+});
+
+test("a second box mostly inside the candidate's is part of them, not another person", () => {
+  const candidate = person(0.3, 0.2, 0.45, 0.8);
+  const upperBody = person(0.35, 0.25, 0.3, 0.4);
+  assert.deepEqual(otherPeople([candidate, upperBody]), []);
+});
+
+test("other kinds of object are ignored", () => {
+  assert.deepEqual(otherPeople([person(0.3, 0.2, 0.45, 0.8), { label: "cell phone", box: { x: 0, y: 0, width: 0.1, height: 0.1 } }]), []);
 });
