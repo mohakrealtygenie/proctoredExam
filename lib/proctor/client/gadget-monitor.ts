@@ -56,7 +56,9 @@ const NOTES = ["book"];
 const PEOPLE = ["person"];
 
 /** Minimum confidence per class; "remote" is mostly a phone held at an angle, so it needs more. */
-const MIN_SCORE: Record<string, number> = { "cell phone": 0.35, remote: 0.5, laptop: 0.5, tv: 0.5, book: 0.45, person: 0.5 };
+// People at the edge of the frame or half hidden (someone sitting behind the candidate) score
+// 0.35–0.5, against 0.85+ for the candidate; tiny boxes are dropped in otherPeople instead.
+const MIN_SCORE: Record<string, number> = { "cell phone": 0.35, remote: 0.5, laptop: 0.5, tv: 0.5, book: 0.45, person: 0.35 };
 
 export interface SeenObject {
   label: string;

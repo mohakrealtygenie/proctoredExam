@@ -42,6 +42,10 @@ interface Inflight {
 }
 
 const HEADERS = { "content-type": "application/json" };
+/** Longest wait between delivery attempts while submitting. */
+const DRAIN_RETRY_MS = 2_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Delivers events in order with at-least-once semantics. A batch is frozen
@@ -100,16 +104,21 @@ export class Transport {
     }
   }
 
-  /** Sends everything queued; used before submitting the exam. */
+  /**
+   * Sends everything queued; used before submitting the exam. Through a dropped
+   * connection it keeps retrying (at most every 2 s, not in a tight loop) until
+   * the deadline, and the queue survives a timeout so a later call can finish it.
+   */
   async drain(timeoutMs = 8_000): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while ((this.queue.length > 0 || this.inflight) && Date.now() < deadline && !this.stopped) {
-      if (!this.sending) {
-        this.retryAt = 0;
-        await this.send();
-      } else {
-        await new Promise((r) => setTimeout(r, 100));
+      if (this.sending) {
+        await sleep(100);
+        continue;
       }
+      this.retryAt = 0;
+      await this.send();
+      if (this.failures > 0) await sleep(Math.min(DRAIN_RETRY_MS, Math.max(0, deadline - Date.now())));
     }
     return this.queue.length === 0 && this.inflight === null;
   }

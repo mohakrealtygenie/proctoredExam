@@ -36,6 +36,10 @@ function trackLive(track: MediaStreamTrack | null): boolean {
 }
 
 const ANSWER_EVENTS = new Set<EventType>(["ANSWER_SELECTED", "ANSWER_CLEARED"]);
+/** How long Submit keeps trying through a dropped connection before asking the candidate to try again. */
+const SUBMIT_TIMEOUT_MS = 45_000;
+const OFFLINE_SUBMIT =
+  "We couldn't reach the exam server. Your answers are kept in this window: check your internet connection, then press Submit exam again. Don't close or reload this page.";
 
 export interface EngineOptions {
   boot: SessionBootstrap;
@@ -274,27 +278,43 @@ export class ProctorEngine {
    */
   async submit(reason: EndReason): Promise<EndResponse> {
     this.shutdownMonitors();
-    await this.transport.drain();
-    this.transport.stop();
+    const deadline = Date.now() + SUBMIT_TIMEOUT_MS;
+    // Every answer must reach the server before the attempt is closed. Delivery keeps
+    // running if this times out, so pressing Submit again picks up where it stopped.
+    const delivered = await this.transport.drain(SUBMIT_TIMEOUT_MS);
     const current = this.store.get();
     if (current.status !== "running" && current.status !== "lost") {
       return { status: current.status, endReason: current.endReason };
     }
-    const res = await fetch("/api/proctor/end", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ reason }),
-      credentials: "same-origin",
-      cache: "no-store",
-      keepalive: true,
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { message?: string } | null;
-      throw new Error(body?.message ?? `Submission failed (${res.status}).`);
+    if (!delivered && !this.transport.isStopped) throw new Error(OFFLINE_SUBMIT);
+
+    // Closing twice is harmless (the server returns the attempt's final state), so a
+    // request whose response was lost can simply be sent again.
+    for (;;) {
+      let res: Response;
+      try {
+        res = await fetch("/api/proctor/end", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason }),
+          credentials: "same-origin",
+          cache: "no-store",
+          keepalive: true,
+        });
+      } catch {
+        if (Date.now() >= deadline) throw new Error(OFFLINE_SUBMIT);
+        await new Promise((r) => setTimeout(r, 1_500));
+        continue;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? `Submission failed (${res.status}).`);
+      }
+      const result = (await res.json()) as EndResponse;
+      this.transport.stop();
+      this.store.set({ status: result.status === "active" ? "submitted" : result.status, endReason: result.endReason });
+      return result;
     }
-    const result = (await res.json()) as EndResponse;
-    this.store.set({ status: result.status === "active" ? "submitted" : result.status, endReason: result.endReason });
-    return result;
   }
 
   /** Stop everything without submitting (e.g. component unmount). */

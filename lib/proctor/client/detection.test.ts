@@ -123,3 +123,9 @@ test("a second box mostly inside the candidate's is part of them, not another pe
 test("other kinds of object are ignored", () => {
   assert.deepEqual(otherPeople([person(0.3, 0.2, 0.45, 0.8), { label: "cell phone", box: { x: 0, y: 0, width: 0.1, height: 0.1 } }]), []);
 });
+
+test("a tiny stray person match is not someone in the room", () => {
+  const candidate = person(0.3, 0.2, 0.45, 0.8);
+  const stray = person(0.05, 0.1, 0.05, 0.05); // 0.25% of the frame: a photo on the wall, a fold of cloth
+  assert.deepEqual(otherPeople([candidate, stray]), []);
+});

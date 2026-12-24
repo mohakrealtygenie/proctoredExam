@@ -162,6 +162,8 @@ interface Box {
   height: number;
 }
 
+const MIN_PERSON_AREA = 0.01;
+
 interface Detected {
   label: string;
   box?: Box;
@@ -173,7 +175,10 @@ interface Detected {
  * arm, or the upper body found twice), not someone else.
  */
 export function otherPeople<T extends Detected>(seen: T[]): T[] {
-  const people = seen.filter((o) => o.label === "person").sort((a, b) => area(b.box) - area(a.box));
+  // Under 1% of the frame is a stray match (a face in a photo, a fold of cloth), not a person in the room.
+  const people = seen
+    .filter((o) => o.label === "person" && (!o.box || area(o.box) >= MIN_PERSON_AREA))
+    .sort((a, b) => area(b.box) - area(a.box));
   const [candidate, ...rest] = people;
   if (!candidate) return [];
   const main = candidate.box;

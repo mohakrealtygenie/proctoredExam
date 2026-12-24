@@ -529,6 +529,11 @@ export function ExamRoom({
         <p className="mt-4">
           {unanswered > 0 ? "Unanswered questions score zero. " : ""}You can&apos;t change your answers after you submit, and this uses your attempt.
         </p>
+        {submitting && state.connection !== "online" && (
+          <Notice tone="warn" className="mt-4">
+            Connection lost. Still trying to submit — keep this window open.
+          </Notice>
+        )}
         {submitError && <Notice className="mt-4">{submitError}</Notice>}
       </Sheet>
     </div>
